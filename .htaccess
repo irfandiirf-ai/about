@@ -1,0 +1,21 @@
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Block direct access to internal folders
+    RewriteRule ^(storage|config|includes)/ - [F,L]
+
+    # Clean multi-page routes (optional extensionless URLs)
+    RewriteRule ^about/?$ about.php [L,QSA]
+    RewriteRule ^research/?$ research.php [L,QSA]
+    RewriteRule ^projects/?$ projects.php [L,QSA]
+    RewriteRule ^contact/?$ contact.php [L,QSA]
+    RewriteRule ^admin/?$ admin.php [L,QSA]
+</IfModule>
+
+<FilesMatch "\.(sqlite|sqlite3|db|log)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+</FilesMatch>

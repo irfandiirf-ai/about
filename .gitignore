@@ -1,0 +1,7 @@
+.DS_Store
+Thumbs.db
+*.log
+storage/*.sqlite-journal
+storage/*.sqlite-wal
+storage/*.sqlite-shm
+storage/sessions/

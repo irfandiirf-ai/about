@@ -1,0 +1,1489 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/config/database.php';
+
+$pdo = get_db();
+
+// Logout handler
+if (isset($_GET['action']) && $_GET['action'] === 'logout') {
+    $_SESSION = [];
+    if (ini_get('session.use_cookies')) {
+        $params = session_get_cookie_params();
+        setcookie(session_name(), '', time() - 42000, $params['path'], $params['domain'], $params['secure'], $params['httponly']);
+    }
+    session_destroy();
+    header('Location: admin.php');
+    exit;
+}
+
+$flashSuccess = $_SESSION['flash_success'] ?? null;
+$flashError = $_SESSION['flash_error'] ?? null;
+$syncFontPreset = $_SESSION['sync_font_preset'] ?? null;
+unset($_SESSION['flash_success'], $_SESSION['flash_error'], $_SESSION['sync_font_preset']);
+
+// Handle Login
+$loginError = null;
+if (!is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['form_type'] ?? '') === 'login') {
+    if (!verify_csrf($_POST['csrf_token'] ?? '')) {
+        $loginError = 'Invalid security session. Please try again.';
+    } else {
+        $username = trim((string) ($_POST['username'] ?? ''));
+        $password = (string) ($_POST['password'] ?? '');
+
+        $stmt = $pdo->prepare("SELECT * FROM admins WHERE username = :u LIMIT 1");
+        $stmt->execute([':u' => $username]);
+        $adminRow = $stmt->fetch();
+
+        if ($adminRow && password_verify($password, $adminRow['password_hash'])) {
+            session_regenerate_id(true);
+            $_SESSION['admin_logged_in'] = true;
+            $_SESSION['admin_id'] = (int) $adminRow['id'];
+            $_SESSION['admin_username'] = $adminRow['username'];
+            header('Location: admin.php');
+            exit;
+        } else {
+            $loginError = 'Incorrect username or password.';
+        }
+    }
+}
+
+$activeTab = $_GET['tab'] ?? 'overview';
+$validTabs = ['overview', 'profile', 'publications', 'experiences', 'educations', 'certificates', 'skills', 'projects', 'messages', 'security'];
+if (!in_array($activeTab, $validTabs, true)) {
+    $activeTab = 'overview';
+}
+
+// Handle Authenticated CRUD Actions
+if (is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $formType = $_POST['form_type'] ?? '';
+    $returnTab = $_POST['return_tab'] ?? $activeTab;
+    if (!in_array($returnTab, $validTabs, true)) {
+        $returnTab = 'overview';
+    }
+
+    try {
+        if (!verify_csrf($_POST['csrf_token'] ?? '')) {
+            throw new RuntimeException('Security token expired. Please try again.');
+        }
+
+        switch ($formType) {
+            case 'update_profile':
+                $currentProfile = $pdo->query("SELECT avatar_path FROM profile WHERE id = 1")->fetch();
+                $uploadedAvatar = handle_image_upload('avatar_file', 'avatar', false);
+                $avatarPath = $uploadedAvatar ?? ($currentProfile['avatar_path'] ?? '');
+                if (!empty($_POST['remove_avatar'])) {
+                    $avatarPath = '';
+                }
+
+                $fontPresets = get_font_presets();
+                $chosenFont = trim((string) ($_POST['font_preset'] ?? 'editorial'));
+                if (!isset($fontPresets[$chosenFont])) {
+                    $chosenFont = 'editorial';
+                }
+
+                $stmt = $pdo->prepare("
+                    UPDATE profile SET
+                        full_name = :full_name,
+                        academic_badge = :academic_badge,
+                        professional_role = :professional_role,
+                        current_company = :current_company,
+                        university = :university,
+                        major = :major,
+                        headline = :headline,
+                        bio = :bio,
+                        email_personal = :email_personal,
+                        email_institute = :email_institute,
+                        orcid_id = :orcid_id,
+                        orcid_url = :orcid_url,
+                        scholar_url = :scholar_url,
+                        academia_url = :academia_url,
+                        linkedin_url = :linkedin_url,
+                        location = :location,
+                        cv_url = :cv_url,
+                        avatar_path = :avatar_path,
+                        font_preset = :font_preset,
+                        updated_at = datetime('now', 'localtime')
+                    WHERE id = 1
+                ");
+                $stmt->execute([
+                    ':full_name' => trim((string) ($_POST['full_name'] ?? '')),
+                    ':academic_badge' => trim((string) ($_POST['academic_badge'] ?? '')),
+                    ':professional_role' => trim((string) ($_POST['professional_role'] ?? '')),
+                    ':current_company' => trim((string) ($_POST['current_company'] ?? '')),
+                    ':university' => trim((string) ($_POST['university'] ?? '')),
+                    ':major' => trim((string) ($_POST['major'] ?? '')),
+                    ':headline' => trim((string) ($_POST['headline'] ?? '')),
+                    ':bio' => trim((string) ($_POST['bio'] ?? '')),
+                    ':email_personal' => trim((string) ($_POST['email_personal'] ?? '')),
+                    ':email_institute' => trim((string) ($_POST['email_institute'] ?? '')),
+                    ':orcid_id' => trim((string) ($_POST['orcid_id'] ?? '')),
+                    ':orcid_url' => trim((string) ($_POST['orcid_url'] ?? '')),
+                    ':scholar_url' => trim((string) ($_POST['scholar_url'] ?? '')),
+                    ':academia_url' => trim((string) ($_POST['academia_url'] ?? '')),
+                    ':linkedin_url' => trim((string) ($_POST['linkedin_url'] ?? '')),
+                    ':location' => trim((string) ($_POST['location'] ?? '')),
+                    ':cv_url' => trim((string) ($_POST['cv_url'] ?? '')),
+                    ':avatar_path' => $avatarPath,
+                    ':font_preset' => $chosenFont,
+                ]);
+                $_SESSION['sync_font_preset'] = $chosenFont;
+                $_SESSION['flash_success'] = 'Profile & typography settings updated.';
+                break;
+
+            case 'save_publication':
+                $id = (int) ($_POST['id'] ?? 0);
+                $title = trim((string) ($_POST['title'] ?? ''));
+                if ($title === '') {
+                    throw new RuntimeException('Publication title is required.');
+                }
+                $uploadedPaper = handle_image_upload('pub_file', 'paper', true);
+                $existingPaperPath = '';
+                if ($id > 0) {
+                    $stmtOld = $pdo->prepare("SELECT file_path FROM publications WHERE id = :id");
+                    $stmtOld->execute([':id' => $id]);
+                    $existingPaperPath = (string) ($stmtOld->fetchColumn() ?: '');
+                }
+                $filePath = $uploadedPaper ?? $existingPaperPath;
+
+                $params = [
+                    ':title' => $title,
+                    ':author_role' => trim((string) ($_POST['author_role'] ?? 'First Author')),
+                    ':pub_type' => trim((string) ($_POST['pub_type'] ?? 'Research Paper')),
+                    ':publisher_venue' => trim((string) ($_POST['publisher_venue'] ?? '')),
+                    ':pub_date' => trim((string) ($_POST['pub_date'] ?? '')),
+                    ':url' => trim((string) ($_POST['url'] ?? '')),
+                    ':file_path' => $filePath,
+                    ':tags' => trim((string) ($_POST['tags'] ?? '')),
+                    ':sort_order' => (int) ($_POST['sort_order'] ?? 0),
+                ];
+
+                if ($id > 0) {
+                    $params[':id'] = $id;
+                    $pdo->prepare("
+                        UPDATE publications SET
+                            title = :title, author_role = :author_role, pub_type = :pub_type,
+                            publisher_venue = :publisher_venue, pub_date = :pub_date,
+                            url = :url, file_path = :file_path, tags = :tags, sort_order = :sort_order
+                        WHERE id = :id
+                    ")->execute($params);
+                    $_SESSION['flash_success'] = 'Publication updated.';
+                } else {
+                    $pdo->prepare("
+                        INSERT INTO publications (title, author_role, pub_type, publisher_venue, pub_date, url, file_path, tags, sort_order)
+                        VALUES (:title, :author_role, :pub_type, :publisher_venue, :pub_date, :url, :file_path, :tags, :sort_order)
+                    ")->execute($params);
+                    $_SESSION['flash_success'] = 'New publication added.';
+                }
+                break;
+
+            case 'delete_publication':
+                $id = (int) ($_POST['id'] ?? 0);
+                $pdo->prepare("DELETE FROM publications WHERE id = :id")->execute([':id' => $id]);
+                $_SESSION['flash_success'] = 'Publication removed.';
+                break;
+
+            case 'save_experience':
+                $id = (int) ($_POST['id'] ?? 0);
+                $company = trim((string) ($_POST['company'] ?? ''));
+                $role = trim((string) ($_POST['role'] ?? ''));
+                if ($company === '' || $role === '') {
+                    throw new RuntimeException('Company and role are required.');
+                }
+                $params = [
+                    ':period' => trim((string) ($_POST['period'] ?? '')),
+                    ':company' => $company,
+                    ':role' => $role,
+                    ':employment_type' => trim((string) ($_POST['employment_type'] ?? '')),
+                    ':description' => trim((string) ($_POST['description'] ?? '')),
+                    ':is_current' => !empty($_POST['is_current']) ? 1 : 0,
+                    ':sort_order' => (int) ($_POST['sort_order'] ?? 0),
+                ];
+                if ($id > 0) {
+                    $params[':id'] = $id;
+                    $pdo->prepare("
+                        UPDATE experiences SET
+                            period = :period, company = :company, role = :role,
+                            employment_type = :employment_type, description = :description,
+                            is_current = :is_current, sort_order = :sort_order
+                        WHERE id = :id
+                    ")->execute($params);
+                    $_SESSION['flash_success'] = 'Experience entry updated.';
+                } else {
+                    $pdo->prepare("
+                        INSERT INTO experiences (period, company, role, employment_type, description, is_current, sort_order)
+                        VALUES (:period, :company, :role, :employment_type, :description, :is_current, :sort_order)
+                    ")->execute($params);
+                    $_SESSION['flash_success'] = 'New experience entry added.';
+                }
+                break;
+
+            case 'delete_experience':
+                $id = (int) ($_POST['id'] ?? 0);
+                $pdo->prepare("DELETE FROM experiences WHERE id = :id")->execute([':id' => $id]);
+                $_SESSION['flash_success'] = 'Experience entry removed.';
+                break;
+
+            case 'save_education':
+                $id = (int) ($_POST['id'] ?? 0);
+                $institution = trim((string) ($_POST['institution'] ?? ''));
+                $major = trim((string) ($_POST['major'] ?? ''));
+                if ($institution === '' || $major === '') {
+                    throw new RuntimeException('Institution and major are required.');
+                }
+                $params = [
+                    ':period' => trim((string) ($_POST['period'] ?? '')),
+                    ':institution' => $institution,
+                    ':major' => $major,
+                    ':degree_level' => trim((string) ($_POST['degree_level'] ?? '')),
+                    ':description' => trim((string) ($_POST['description'] ?? '')),
+                    ':is_current' => !empty($_POST['is_current']) ? 1 : 0,
+                    ':sort_order' => (int) ($_POST['sort_order'] ?? 0),
+                ];
+                if ($id > 0) {
+                    $params[':id'] = $id;
+                    $pdo->prepare("
+                        UPDATE educations SET
+                            period = :period, institution = :institution, major = :major,
+                            degree_level = :degree_level, description = :description,
+                            is_current = :is_current, sort_order = :sort_order
+                        WHERE id = :id
+                    ")->execute($params);
+                    $_SESSION['flash_success'] = 'Education entry updated.';
+                } else {
+                    $pdo->prepare("
+                        INSERT INTO educations (period, institution, major, degree_level, description, is_current, sort_order)
+                        VALUES (:period, :institution, :major, :degree_level, :description, :is_current, :sort_order)
+                    ")->execute($params);
+                    $_SESSION['flash_success'] = 'New education entry added.';
+                }
+                break;
+
+            case 'delete_education':
+                $id = (int) ($_POST['id'] ?? 0);
+                $pdo->prepare("DELETE FROM educations WHERE id = :id")->execute([':id' => $id]);
+                $_SESSION['flash_success'] = 'Education entry removed.';
+                break;
+
+            case 'save_certificate':
+                $id = (int) ($_POST['id'] ?? 0);
+                $title = trim((string) ($_POST['title'] ?? ''));
+                $issuer = trim((string) ($_POST['issuer'] ?? ''));
+                if ($title === '' || $issuer === '') {
+                    throw new RuntimeException('Certificate name and issuer are required.');
+                }
+                $uploadedImg = handle_image_upload('cert_image', 'cert');
+                $existingPath = '';
+                if ($id > 0) {
+                    $stmtOld = $pdo->prepare("SELECT image_path FROM certificates WHERE id = :id");
+                    $stmtOld->execute([':id' => $id]);
+                    $existingPath = (string) ($stmtOld->fetchColumn() ?: '');
+                }
+                $imagePath = $uploadedImg ?? $existingPath;
+
+                $params = [
+                    ':title' => $title,
+                    ':issuer' => $issuer,
+                    ':year' => trim((string) ($_POST['year'] ?? '')),
+                    ':credential_id' => trim((string) ($_POST['credential_id'] ?? '')),
+                    ':credential_url' => trim((string) ($_POST['credential_url'] ?? '')),
+                    ':image_path' => $imagePath,
+                    ':sort_order' => (int) ($_POST['sort_order'] ?? 0),
+                ];
+
+                if ($id > 0) {
+                    $params[':id'] = $id;
+                    $pdo->prepare("
+                        UPDATE certificates SET
+                            title = :title, issuer = :issuer, year = :year,
+                            credential_id = :credential_id, credential_url = :credential_url,
+                            image_path = :image_path, sort_order = :sort_order
+                        WHERE id = :id
+                    ")->execute($params);
+                    $_SESSION['flash_success'] = 'Certificate updated.';
+                } else {
+                    $pdo->prepare("
+                        INSERT INTO certificates (title, issuer, year, credential_id, credential_url, image_path, sort_order)
+                        VALUES (:title, :issuer, :year, :credential_id, :credential_url, :image_path, :sort_order)
+                    ")->execute($params);
+                    $_SESSION['flash_success'] = 'New certificate added.';
+                }
+                break;
+
+            case 'delete_certificate':
+                $id = (int) ($_POST['id'] ?? 0);
+                $pdo->prepare("DELETE FROM certificates WHERE id = :id")->execute([':id' => $id]);
+                $_SESSION['flash_success'] = 'Certificate removed.';
+                break;
+
+            case 'save_project':
+                $id = (int) ($_POST['id'] ?? 0);
+                $title = trim((string) ($_POST['title'] ?? ''));
+                if ($title === '') {
+                    throw new RuntimeException('Project title is required.');
+                }
+                $categorySelect = trim((string) ($_POST['category'] ?? 'Website'));
+                $customCategory = trim((string) ($_POST['custom_category'] ?? ''));
+                $finalCategory = ($categorySelect === '__custom__' && $customCategory !== '') ? $customCategory : $categorySelect;
+
+                $uploadedImg = handle_image_upload('project_image', 'proj');
+                $uploadedGallery = handle_multi_image_upload('gallery_images', 'pack');
+                $existingPath = '';
+                $existingGallery = [];
+                if ($id > 0) {
+                    $stmtOld = $pdo->prepare("SELECT image_path, gallery_images FROM projects WHERE id = :id");
+                    $stmtOld->execute([':id' => $id]);
+                    $oldRow = $stmtOld->fetch();
+                    $existingPath = (string) ($oldRow['image_path'] ?? '');
+                    $existingGallery = parse_gallery_images($oldRow['gallery_images'] ?? '[]');
+                }
+                $imagePath = $uploadedImg ?? $existingPath;
+                if (!empty($_POST['clear_gallery'])) {
+                    $existingGallery = [];
+                }
+                $galleryList = array_values(array_unique(array_merge($existingGallery, $uploadedGallery)));
+
+                $params = [
+                    ':title' => $title,
+                    ':subtitle' => trim((string) ($_POST['subtitle'] ?? '')),
+                    ':category' => $finalCategory,
+                    ':year' => trim((string) ($_POST['year'] ?? '')),
+                    ':description' => trim((string) ($_POST['description'] ?? '')),
+                    ':project_url' => trim((string) ($_POST['project_url'] ?? '')),
+                    ':image_path' => $imagePath,
+                    ':gallery_images' => json_encode($galleryList),
+                    ':featured' => !empty($_POST['featured']) ? 1 : 0,
+                    ':sort_order' => (int) ($_POST['sort_order'] ?? 0),
+                ];
+
+                if ($id > 0) {
+                    $params[':id'] = $id;
+                    $pdo->prepare("
+                        UPDATE projects SET
+                            title = :title, subtitle = :subtitle, category = :category,
+                            year = :year, description = :description, project_url = :project_url,
+                            image_path = :image_path, gallery_images = :gallery_images, featured = :featured, sort_order = :sort_order
+                        WHERE id = :id
+                    ")->execute($params);
+                    $_SESSION['flash_success'] = 'Project updated.';
+                } else {
+                    $pdo->prepare("
+                        INSERT INTO projects (title, subtitle, category, year, description, project_url, image_path, gallery_images, featured, sort_order)
+                        VALUES (:title, :subtitle, :category, :year, :description, :project_url, :image_path, :gallery_images, :featured, :sort_order)
+                    ")->execute($params);
+                    $_SESSION['flash_success'] = 'New project added.';
+                }
+                break;
+
+            case 'delete_project':
+                $id = (int) ($_POST['id'] ?? 0);
+                $pdo->prepare("DELETE FROM projects WHERE id = :id")->execute([':id' => $id]);
+                $_SESSION['flash_success'] = 'Project removed.';
+                break;
+
+            case 'mark_message_read':
+                $id = (int) ($_POST['id'] ?? 0);
+                $pdo->prepare("UPDATE messages SET is_read = 1 WHERE id = :id")->execute([':id' => $id]);
+                $_SESSION['flash_success'] = 'Message marked as read.';
+                break;
+
+            case 'delete_message':
+                $id = (int) ($_POST['id'] ?? 0);
+                $pdo->prepare("DELETE FROM messages WHERE id = :id")->execute([':id' => $id]);
+                $_SESSION['flash_success'] = 'Message deleted.';
+                break;
+
+            case 'update_credentials':
+                $currentPassword = (string) ($_POST['current_password'] ?? '');
+                $newUsername = trim((string) ($_POST['new_username'] ?? ''));
+                $newPassword = (string) ($_POST['new_password'] ?? '');
+
+                $adminId = (int) ($_SESSION['admin_id'] ?? 1);
+                $stmtAdmin = $pdo->prepare("SELECT * FROM admins WHERE id = :id");
+                $stmtAdmin->execute([':id' => $adminId]);
+                $adminRow = $stmtAdmin->fetch();
+
+                if (!$adminRow || !password_verify($currentPassword, $adminRow['password_hash'])) {
+                    throw new RuntimeException('Current password does not match.');
+                }
+                if ($newUsername === '') {
+                    throw new RuntimeException('Username cannot be empty.');
+                }
+
+                $updatedHash = $newPassword !== ''
+                    ? password_hash($newPassword, PASSWORD_DEFAULT)
+                    : $adminRow['password_hash'];
+
+                $pdo->prepare("UPDATE admins SET username = :u, password_hash = :p WHERE id = :id")
+                    ->execute([':u' => $newUsername, ':p' => $updatedHash, ':id' => $adminId]);
+
+                $_SESSION['admin_username'] = $newUsername;
+                $_SESSION['flash_success'] = 'Admin login credentials updated.';
+                break;
+
+            case 'save_skill':
+                $id = (int) ($_POST['id'] ?? 0);
+                $name = trim((string) ($_POST['name'] ?? ''));
+                $category = trim((string) ($_POST['category'] ?? ''));
+                $sortOrder = (int) ($_POST['sort_order'] ?? 0);
+
+                if ($name === '' || $category === '') {
+                    throw new RuntimeException('Skill name and category are required.');
+                }
+
+                if ($id > 0) {
+                    $pdo->prepare("UPDATE skills SET name = :name, category = :category, sort_order = :sort_order WHERE id = :id")
+                        ->execute([':name' => $name, ':category' => $category, ':sort_order' => $sortOrder, ':id' => $id]);
+                    $_SESSION['flash_success'] = 'Skill updated.';
+                } else {
+                    $pdo->prepare("INSERT INTO skills (name, category, sort_order) VALUES (:name, :category, :sort_order)")
+                        ->execute([':name' => $name, ':category' => $category, ':sort_order' => $sortOrder]);
+                    $_SESSION['flash_success'] = 'Skill added.';
+                }
+                break;
+
+            case 'delete_skill':
+                $id = (int) ($_POST['id'] ?? 0);
+                if ($id > 0) {
+                    $pdo->prepare("DELETE FROM skills WHERE id = :id")->execute([':id' => $id]);
+                    $_SESSION['flash_success'] = 'Skill deleted.';
+                }
+                break;
+        }
+    } catch (Throwable $e) {
+        $_SESSION['flash_error'] = $e->getMessage();
+    }
+
+    header('Location: admin.php?tab=' . urlencode($returnTab));
+    exit;
+}
+
+$csrfToken = csrf_token();
+
+$profile = $pdo->query("SELECT * FROM profile WHERE id = 1")->fetch() ?: [];
+$publications = is_admin_logged_in() ? $pdo->query("SELECT * FROM publications ORDER BY sort_order ASC, id DESC")->fetchAll() : [];
+$experiences = is_admin_logged_in() ? $pdo->query("SELECT * FROM experiences ORDER BY is_current DESC, sort_order ASC, id DESC")->fetchAll() : [];
+$educations = is_admin_logged_in() ? $pdo->query("SELECT * FROM educations ORDER BY is_current DESC, sort_order ASC, id DESC")->fetchAll() : [];
+$certificates = is_admin_logged_in() ? $pdo->query("SELECT * FROM certificates ORDER BY sort_order ASC, year DESC, id DESC")->fetchAll() : [];
+$skills = is_admin_logged_in() ? $pdo->query("SELECT * FROM skills ORDER BY sort_order ASC, id ASC")->fetchAll() : [];
+$projects = is_admin_logged_in() ? $pdo->query("SELECT * FROM projects ORDER BY sort_order ASC, year DESC, id DESC")->fetchAll() : [];
+$messages = is_admin_logged_in() ? $pdo->query("SELECT * FROM messages ORDER BY is_read ASC, id DESC")->fetchAll() : [];
+$unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) $m['is_read'] === 0));
+?>
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard — <?= e($profile['full_name'] ?? 'Irfandi Abdillah') ?></title>
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('portfolio_theme');
+                if (saved === 'dark' || saved === 'light') {
+                    document.documentElement.setAttribute('data-theme', saved);
+                } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                }
+                <?php if ($syncFontPreset): ?>
+                localStorage.setItem('portfolio_font', <?= json_encode($syncFontPreset) ?>);
+                <?php endif; ?>
+            } catch (e) {}
+        })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="assets/css/style.css">
+    <link rel="stylesheet" href="assets/css/admin.css">
+</head>
+<body class="admin-body">
+    <div class="ambient-canvas" aria-hidden="true">
+        <div class="ambient-orb orb-primary"></div>
+        <div class="ambient-orb orb-secondary"></div>
+        <div class="ambient-grid"></div>
+    </div>
+
+    <?php if (!is_admin_logged_in()): ?>
+        <!-- LOGIN SCREEN -->
+        <main class="login-screen">
+            <div class="login-card glass-card">
+                <div class="login-card-top">
+                    <a href="index.php" class="back-link">&larr; Back to Portfolio</a>
+                    <button type="button" class="icon-glass-btn" id="themeToggle" title="Toggle Theme">
+                        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
+                        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+                    </button>
+                </div>
+
+                <div class="login-brand">
+                    <span class="brand-monogram">IA</span>
+                    <div>
+                        <h1>Admin Login</h1>
+                        <p>Manage portfolio records</p>
+                    </div>
+                </div>
+
+                <?php if ($loginError): ?>
+                    <div class="form-alert is-error"><?= e($loginError) ?></div>
+                <?php endif; ?>
+
+                <form method="POST" action="admin.php" class="login-form">
+                    <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                    <input type="hidden" name="form_type" value="login">
+
+                    <div class="form-group">
+                        <label for="username">Username</label>
+                        <input type="text" id="username" name="username" placeholder="admin" required autofocus>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="password">Password</label>
+                        <input type="password" id="password" name="password" placeholder="••••••••" required>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+                </form>
+
+                <div class="login-hint">
+                    <span>Default login: <code class="mono-inline">admin</code> / <code class="mono-inline">admin123</code></span>
+                </div>
+            </div>
+        </main>
+    <?php else: ?>
+        <!-- AUTHENTICATED ADMIN SHELL -->
+        <div class="admin-shell">
+            <aside class="admin-sidebar glass-surface" id="adminSidebar">
+                <div class="sidebar-brand">
+                    <span class="brand-monogram">IA</span>
+                    <div>
+                        <strong>Portfolio Admin</strong>
+                        <small>Signed in as <?= e($_SESSION['admin_username'] ?? 'admin') ?></small>
+                    </div>
+                </div>
+
+                <nav class="sidebar-nav">
+                    <a href="admin.php?tab=overview" class="sidebar-link <?= $activeTab === 'overview' ? 'active' : '' ?>">
+                        <span>Overview</span>
+                    </a>
+                    <a href="admin.php?tab=profile" class="sidebar-link <?= $activeTab === 'profile' ? 'active' : '' ?>">
+                        <span>Profile &amp; Bio</span>
+                    </a>
+                    <a href="admin.php?tab=publications" class="sidebar-link <?= $activeTab === 'publications' ? 'active' : '' ?>">
+                        <span>Publications</span>
+                        <span class="nav-count"><?= count($publications) ?></span>
+                    </a>
+                    <a href="admin.php?tab=experiences" class="sidebar-link <?= $activeTab === 'experiences' ? 'active' : '' ?>">
+                        <span>Experience</span>
+                        <span class="nav-count"><?= count($experiences) ?></span>
+                    </a>
+                    <a href="admin.php?tab=educations" class="sidebar-link <?= $activeTab === 'educations' ? 'active' : '' ?>">
+                        <span>Education</span>
+                        <span class="nav-count"><?= count($educations) ?></span>
+                    </a>
+                    <a href="admin.php?tab=certificates" class="sidebar-link <?= $activeTab === 'certificates' ? 'active' : '' ?>">
+                        <span>Certificates</span>
+                        <span class="nav-count"><?= count($certificates) ?></span>
+                    </a>
+                    <a href="admin.php?tab=skills" class="sidebar-link <?= $activeTab === 'skills' ? 'active' : '' ?>">
+                        <span>Skills &amp; Tools</span>
+                        <span class="nav-count"><?= count($skills) ?></span>
+                    </a>
+                    <a href="admin.php?tab=projects" class="sidebar-link <?= $activeTab === 'projects' ? 'active' : '' ?>">
+                        <span>Projects</span>
+                        <span class="nav-count"><?= count($projects) ?></span>
+                    </a>
+                    <a href="admin.php?tab=messages" class="sidebar-link <?= $activeTab === 'messages' ? 'active' : '' ?>">
+                        <span>Inbox</span>
+                        <?php if ($unreadCount > 0): ?>
+                            <span class="nav-count is-unread"><?= $unreadCount ?></span>
+                        <?php else: ?>
+                            <span class="nav-count"><?= count($messages) ?></span>
+                        <?php endif; ?>
+                    </a>
+                    <a href="admin.php?tab=security" class="sidebar-link <?= $activeTab === 'security' ? 'active' : '' ?>">
+                        <span>Account Security</span>
+                    </a>
+                </nav>
+
+                <div class="sidebar-footer">
+                    <a href="index.php" target="_blank" class="btn btn-glass btn-sm btn-full">Open Website ↗</a>
+                    <a href="admin.php?action=logout" class="btn btn-ghost btn-sm btn-full">Sign Out</a>
+                </div>
+            </aside>
+
+            <div class="admin-main">
+                <header class="admin-topbar glass-surface">
+                    <div class="topbar-left">
+                        <button type="button" class="icon-glass-btn mobile-sidebar-btn" id="mobileSidebarBtn" aria-label="Menu">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="7" x2="20" y2="7"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="17" x2="20" y2="17"></line></svg>
+                        </button>
+                        <div>
+                            <h1 class="admin-page-title">
+                                <?php
+                                    $titles = [
+                                        'overview' => 'Dashboard Overview',
+                                        'profile' => 'Profile & Academic Links',
+                                        'publications' => 'Research & Publications',
+                                        'experiences' => 'Work Experience',
+                                        'educations' => 'Education',
+                                        'certificates' => 'Certificates & Courses',
+                                        'skills' => 'Skills & Applications',
+                                        'projects' => 'Projects',
+                                        'messages' => 'Contact Inbox',
+                                        'security' => 'Account Security',
+                                    ];
+                                    echo e($titles[$activeTab] ?? 'Dashboard');
+                                ?>
+                            </h1>
+                            <p class="admin-page-sub">Editing content for <?= e($profile['full_name']) ?></p>
+                        </div>
+                    </div>
+
+                    <div class="topbar-right">
+                        <button type="button" class="icon-glass-btn" id="themeToggle" title="Dark / Light Mode">
+                            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
+                            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+                        </button>
+                        <a href="index.php" class="btn btn-primary btn-sm">View Site</a>
+                    </div>
+                </header>
+
+                <?php if ($flashSuccess): ?>
+                    <div class="form-alert is-success"><?= e($flashSuccess) ?></div>
+                <?php endif; ?>
+                <?php if ($flashError): ?>
+                    <div class="form-alert is-error"><?= e($flashError) ?></div>
+                <?php endif; ?>
+
+                <?php if ($activeTab === 'overview'): ?>
+                    <section class="stats-grid">
+                        <a href="admin.php?tab=publications" class="stat-card glass-card">
+                            <span class="stat-label">Publications</span>
+                            <strong class="stat-num"><?= count($publications) ?></strong>
+                            <small>Manage papers &rarr;</small>
+                        </a>
+                        <a href="admin.php?tab=projects" class="stat-card glass-card">
+                            <span class="stat-label">Projects</span>
+                            <strong class="stat-num"><?= count($projects) ?></strong>
+                            <small>Web, packaging &amp; video &rarr;</small>
+                        </a>
+                        <a href="admin.php?tab=experiences" class="stat-card glass-card">
+                            <span class="stat-label">Work Experience</span>
+                            <strong class="stat-num"><?= count($experiences) ?></strong>
+                            <small>Edit job history &rarr;</small>
+                        </a>
+                        <a href="admin.php?tab=certificates" class="stat-card glass-card">
+                            <span class="stat-label">Certificates</span>
+                            <strong class="stat-num"><?= count($certificates) ?></strong>
+                            <small>Courses &amp; credentials &rarr;</small>
+                        </a>
+                    </section>
+
+                    <div class="admin-panel glass-card">
+                        <h3>Quick Add</h3>
+                        <p class="panel-desc">Jump straight to any section to add a new record.</p>
+                        <div class="quick-actions-row">
+                            <a href="admin.php?tab=publications#formCard" class="btn btn-primary btn-sm">+ Add Publication</a>
+                            <a href="admin.php?tab=projects#formCard" class="btn btn-glass btn-sm">+ Add Project</a>
+                            <a href="admin.php?tab=certificates#formCard" class="btn btn-glass btn-sm">+ Add Certificate</a>
+                            <a href="admin.php?tab=experiences#formCard" class="btn btn-glass btn-sm">+ Add Experience</a>
+                            <a href="admin.php?tab=educations#formCard" class="btn btn-glass btn-sm">+ Add Education</a>
+                        </div>
+                    </div>
+
+                    <div class="admin-panel glass-card">
+                        <div class="panel-header-flex">
+                            <h3>Recent Messages</h3>
+                            <a href="admin.php?tab=messages" class="text-link">See all (<?= count($messages) ?>)</a>
+                        </div>
+                        <?php if (empty($messages)): ?>
+                            <p class="empty-state">No messages yet.</p>
+                        <?php else: ?>
+                            <div class="admin-list">
+                                <?php foreach (array_slice($messages, 0, 3) as $msg): ?>
+                                    <div class="admin-list-item">
+                                        <div>
+                                            <strong><?= e($msg['sender_name']) ?></strong>
+                                            <span class="item-pill"><?= e($msg['purpose']) ?></span>
+                                            <p><?= e(mb_strimwidth($msg['message'], 0, 140, '...')) ?></p>
+                                            <small class="mono-inline"><?= e($msg['sender_email']) ?> · <?= e($msg['created_at']) ?></small>
+                                        </div>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+
+                <?php elseif ($activeTab === 'profile'): ?>
+                    <div class="admin-panel glass-card">
+                        <h3>Edit Profile &amp; Academic Links</h3>
+                        <p class="panel-desc">Updates appear across the Home, About, Research, and Contact pages.</p>
+
+                        <form method="POST" action="admin.php?tab=profile" enctype="multipart/form-data">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="form_type" value="update_profile">
+                            <input type="hidden" name="return_tab" value="profile">
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Full Name</label>
+                                    <input type="text" name="full_name" value="<?= e($profile['full_name'] ?? '') ?>" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Top Status Badge</label>
+                                    <input type="text" name="academic_badge" value="<?= e($profile['academic_badge'] ?? '') ?>">
+                                </div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>University</label>
+                                    <input type="text" name="university" value="<?= e($profile['university'] ?? '') ?>">
+                                </div>
+                                <div class="form-group">
+                                    <label>Major / Department</label>
+                                    <input type="text" name="major" value="<?= e($profile['major'] ?? '') ?>">
+                                </div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Current Job Title</label>
+                                    <input type="text" name="professional_role" value="<?= e($profile['professional_role'] ?? '') ?>">
+                                </div>
+                                <div class="form-group">
+                                    <label>Current Company</label>
+                                    <input type="text" name="current_company" value="<?= e($profile['current_company'] ?? '') ?>">
+                                </div>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Short Headline</label>
+                                <input type="text" name="headline" value="<?= e($profile['headline'] ?? '') ?>">
+                            </div>
+
+                            <div class="form-group">
+                                <label>Bio / Summary</label>
+                                <textarea name="bio" rows="4"><?= e($profile['bio'] ?? '') ?></textarea>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Personal / Work Email</label>
+                                    <input type="email" name="email_personal" value="<?= e($profile['email_personal'] ?? '') ?>">
+                                </div>
+                                <div class="form-group">
+                                    <label>University Email</label>
+                                    <input type="email" name="email_institute" value="<?= e($profile['email_institute'] ?? '') ?>">
+                                </div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>ORCID iD</label>
+                                    <input type="text" name="orcid_id" value="<?= e($profile['orcid_id'] ?? '') ?>">
+                                </div>
+                                <div class="form-group">
+                                    <label>ORCID URL</label>
+                                    <input type="url" name="orcid_url" value="<?= e($profile['orcid_url'] ?? '') ?>">
+                                </div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Google Scholar URL</label>
+                                    <input type="url" name="scholar_url" value="<?= e($profile['scholar_url'] ?? '') ?>">
+                                </div>
+                                <div class="form-group">
+                                    <label>Academia.edu URL</label>
+                                    <input type="url" name="academia_url" value="<?= e($profile['academia_url'] ?? '') ?>">
+                                </div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Location</label>
+                                    <input type="text" name="location" value="<?= e($profile['location'] ?? '') ?>">
+                                </div>
+                                <div class="form-group">
+                                    <label>LinkedIn URL (Optional)</label>
+                                    <input type="url" name="linkedin_url" value="<?= e($profile['linkedin_url'] ?? '') ?>">
+                                </div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Default Website Font Pairing</label>
+                                    <select name="font_preset">
+                                        <?php $currentFont = $profile['font_preset'] ?? 'editorial'; ?>
+                                        <?php foreach (get_font_presets() as $presetKey => $presetMeta): ?>
+                                            <option value="<?= e($presetKey) ?>" <?= $currentFont === $presetKey ? 'selected' : '' ?>>
+                                                <?= e($presetMeta['label']) ?> — <?= e($presetMeta['pair']) ?>
+                                            </option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label>Profile Photo (JPG/PNG/WEBP, max 5 MB)</label>
+                                    <input type="file" name="avatar_file" accept="image/*">
+                                    <?php if (!empty($profile['avatar_path'])): ?>
+                                        <label class="checkbox-inline">
+                                            <input type="checkbox" name="remove_avatar" value="1">
+                                            <span>Remove current photo (revert to initials)</span>
+                                        </label>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+
+                            <button type="submit" class="btn btn-primary">Save Profile</button>
+                        </form>
+                    </div>
+
+                <?php elseif ($activeTab === 'publications'): ?>
+                    <div class="admin-panel glass-card" id="formCard">
+                        <div class="panel-header-flex">
+                            <h3 id="pubFormTitle">Add Publication</h3>
+                            <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('pubForm', 'Add Publication')">Cancel Edit</button>
+                        </div>
+
+                        <form method="POST" action="admin.php?tab=publications" enctype="multipart/form-data" id="pubForm">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="form_type" value="save_publication">
+                            <input type="hidden" name="return_tab" value="publications">
+                            <input type="hidden" name="id" value="0">
+
+                            <div class="form-group">
+                                <label>Paper Title *</label>
+                                <input type="text" name="title" placeholder="Full paper title" required>
+                            </div>
+
+                            <div class="form-row-3">
+                                <div class="form-group">
+                                    <label>Author Role</label>
+                                    <input type="text" name="author_role" value="First Author" placeholder="First Author / Co-Author">
+                                </div>
+                                <div class="form-group">
+                                    <label>Publication Type</label>
+                                    <input type="text" name="pub_type" value="Research Paper" placeholder="Research Paper / Conference Paper">
+                                </div>
+                                <div class="form-group">
+                                    <label>Date / Year</label>
+                                    <input type="text" name="pub_date" placeholder="October 2025 / 2026">
+                                </div>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Conference / Journal / Department</label>
+                                <input type="text" name="publisher_venue" placeholder="e.g. Informatics Engineering, UHAMKA">
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Paper External URL (Optional)</label>
+                                    <input type="url" name="url" placeholder="https://...">
+                                </div>
+                                <div class="form-group">
+                                    <label>Upload Paper PDF (Optional, max 20 MB)</label>
+                                    <input type="file" name="pub_file" accept=".pdf,application/pdf,image/*">
+                                </div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Keywords (comma-separated)</label>
+                                    <input type="text" name="tags" placeholder="K-Means, Data Mining, Web Systems">
+                                </div>
+                                <div class="form-group">
+                                    <label>Display Order</label>
+                                    <input type="number" name="sort_order" value="<?= count($publications) + 1 ?>">
+                                </div>
+                            </div>
+
+                            <button type="submit" class="btn btn-primary">Save Publication</button>
+                        </form>
+                    </div>
+
+                    <div class="admin-panel glass-card">
+                        <h3>Saved Publications (<?= count($publications) ?>)</h3>
+                        <div class="admin-list">
+                            <?php foreach ($publications as $pub): ?>
+                                <div class="admin-list-item">
+                                    <div class="item-main">
+                                        <div class="item-badges">
+                                            <span class="item-pill"><?= e($pub['author_role']) ?></span>
+                                            <span class="item-pill subtle"><?= e($pub['pub_type']) ?></span>
+                                            <?php if (!empty($pub['file_path'])): ?>
+                                                <span class="item-pill subtle">PDF Attached</span>
+                                            <?php endif; ?>
+                                            <span class="mono-inline"><?= e($pub['pub_date']) ?></span>
+                                        </div>
+                                        <strong><?= e($pub['title']) ?></strong>
+                                        <p><?= e($pub['publisher_venue']) ?></p>
+                                    </div>
+                                    <div class="item-actions">
+                                        <button type="button" class="btn btn-glass btn-sm"
+                                            data-edit-form="pubForm"
+                                            data-edit-title="Edit Publication"
+                                            data-payload='<?= e(json_encode($pub, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
+                                        <form method="POST" action="admin.php?tab=publications" onsubmit="return confirm('Delete this publication?');">
+                                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                            <input type="hidden" name="form_type" value="delete_publication">
+                                            <input type="hidden" name="return_tab" value="publications">
+                                            <input type="hidden" name="id" value="<?= (int) $pub['id'] ?>">
+                                            <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+
+                <?php elseif ($activeTab === 'experiences'): ?>
+                    <div class="admin-panel glass-card" id="formCard">
+                        <div class="panel-header-flex">
+                            <h3 id="expFormTitle">Add Work Experience</h3>
+                            <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('expForm', 'Add Work Experience')">Cancel Edit</button>
+                        </div>
+
+                        <form method="POST" action="admin.php?tab=experiences" id="expForm">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="form_type" value="save_experience">
+                            <input type="hidden" name="return_tab" value="experiences">
+                            <input type="hidden" name="id" value="0">
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Company / Organization *</label>
+                                    <input type="text" name="company" placeholder="PT. Mayapada Auto Mitra (MAS Group)" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Role / Position *</label>
+                                    <input type="text" name="role" placeholder="Social Media Specialist" required>
+                                </div>
+                            </div>
+
+                            <div class="form-row-3">
+                                <div class="form-group">
+                                    <label>Period</label>
+                                    <input type="text" name="period" placeholder="2025 - Present" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Type / Industry</label>
+                                    <input type="text" name="employment_type" placeholder="Full-time / Internship / Event Organizer">
+                                </div>
+                                <div class="form-group">
+                                    <label>Display Order</label>
+                                    <input type="number" name="sort_order" value="<?= count($experiences) + 1 ?>">
+                                </div>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Short Description (Optional)</label>
+                                <textarea name="description" rows="3" placeholder="What you worked on..."></textarea>
+                            </div>
+
+                            <label class="checkbox-inline" style="margin-bottom: 1rem;">
+                                <input type="checkbox" name="is_current" value="1">
+                                <span>Mark as current job</span>
+                            </label>
+
+                            <div>
+                                <button type="submit" class="btn btn-primary">Save Experience</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="admin-panel glass-card">
+                        <h3>Saved Experience (<?= count($experiences) ?>)</h3>
+                        <div class="admin-list">
+                            <?php foreach ($experiences as $exp): ?>
+                                <div class="admin-list-item">
+                                    <div class="item-main">
+                                        <div class="item-badges">
+                                            <span class="mono-inline"><?= e($exp['period']) ?></span>
+                                            <?php if ((int) $exp['is_current'] === 1): ?>
+                                                <span class="item-pill">Current</span>
+                                            <?php endif; ?>
+                                        </div>
+                                        <strong><?= e($exp['role']) ?> &mdash; <?= e($exp['company']) ?></strong>
+                                        <p><?= e($exp['description']) ?></p>
+                                    </div>
+                                    <div class="item-actions">
+                                        <button type="button" class="btn btn-glass btn-sm"
+                                            data-edit-form="expForm"
+                                            data-edit-title="Edit Work Experience"
+                                            data-payload='<?= e(json_encode($exp, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
+                                        <form method="POST" action="admin.php?tab=experiences" onsubmit="return confirm('Delete this experience entry?');">
+                                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                            <input type="hidden" name="form_type" value="delete_experience">
+                                            <input type="hidden" name="return_tab" value="experiences">
+                                            <input type="hidden" name="id" value="<?= (int) $exp['id'] ?>">
+                                            <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+
+                <?php elseif ($activeTab === 'educations'): ?>
+                    <div class="admin-panel glass-card" id="formCard">
+                        <div class="panel-header-flex">
+                            <h3 id="eduFormTitle">Add Education</h3>
+                            <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('eduForm', 'Add Education')">Cancel Edit</button>
+                        </div>
+
+                        <form method="POST" action="admin.php?tab=educations" id="eduForm">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="form_type" value="save_education">
+                            <input type="hidden" name="return_tab" value="educations">
+                            <input type="hidden" name="id" value="0">
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>University / School *</label>
+                                    <input type="text" name="institution" placeholder="Universitas Muhammadiyah Prof. Dr. Hamka" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Major / Field of Study *</label>
+                                    <input type="text" name="major" placeholder="Informatics Engineering" required>
+                                </div>
+                            </div>
+
+                            <div class="form-row-3">
+                                <div class="form-group">
+                                    <label>Period</label>
+                                    <input type="text" name="period" placeholder="2025 - Present" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Degree / Level</label>
+                                    <input type="text" name="degree_level" placeholder="Undergraduate Student">
+                                </div>
+                                <div class="form-group">
+                                    <label>Display Order</label>
+                                    <input type="number" name="sort_order" value="<?= count($educations) + 1 ?>">
+                                </div>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Notes / Coursework (Optional)</label>
+                                <textarea name="description" rows="3"></textarea>
+                            </div>
+
+                            <label class="checkbox-inline" style="margin-bottom: 1rem;">
+                                <input type="checkbox" name="is_current" value="1">
+                                <span>Currently enrolled here</span>
+                            </label>
+
+                            <div>
+                                <button type="submit" class="btn btn-primary">Save Education</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="admin-panel glass-card">
+                        <h3>Saved Education (<?= count($educations) ?>)</h3>
+                        <div class="admin-list">
+                            <?php foreach ($educations as $edu): ?>
+                                <div class="admin-list-item">
+                                    <div class="item-main">
+                                        <div class="item-badges">
+                                            <span class="mono-inline"><?= e($edu['period']) ?></span>
+                                            <?php if ((int) $edu['is_current'] === 1): ?>
+                                                <span class="item-pill">Active Student</span>
+                                            <?php endif; ?>
+                                        </div>
+                                        <strong><?= e($edu['major']) ?> &mdash; <?= e($edu['institution']) ?></strong>
+                                        <p><?= e($edu['description']) ?></p>
+                                    </div>
+                                    <div class="item-actions">
+                                        <button type="button" class="btn btn-glass btn-sm"
+                                            data-edit-form="eduForm"
+                                            data-edit-title="Edit Education"
+                                            data-payload='<?= e(json_encode($edu, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
+                                        <form method="POST" action="admin.php?tab=educations" onsubmit="return confirm('Delete this education entry?');">
+                                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                            <input type="hidden" name="form_type" value="delete_education">
+                                            <input type="hidden" name="return_tab" value="educations">
+                                            <input type="hidden" name="id" value="<?= (int) $edu['id'] ?>">
+                                            <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+
+                <?php elseif ($activeTab === 'certificates'): ?>
+                    <div class="admin-panel glass-card" id="formCard">
+                        <div class="panel-header-flex">
+                            <h3 id="certFormTitle">Add Certificate</h3>
+                            <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('certForm', 'Add Certificate')">Cancel Edit</button>
+                        </div>
+
+                        <form method="POST" action="admin.php?tab=certificates" enctype="multipart/form-data" id="certForm">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="form_type" value="save_certificate">
+                            <input type="hidden" name="return_tab" value="certificates">
+                            <input type="hidden" name="id" value="0">
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Certificate / Course Title *</label>
+                                    <input type="text" name="title" placeholder="Gemini Certified Student (University)" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Issuer / Organization *</label>
+                                    <input type="text" name="issuer" placeholder="Google / RevoU" required>
+                                </div>
+                            </div>
+
+                            <div class="form-row-3">
+                                <div class="form-group">
+                                    <label>Year</label>
+                                    <input type="text" name="year" placeholder="2026">
+                                </div>
+                                <div class="form-group">
+                                    <label>Credential ID (Optional)</label>
+                                    <input type="text" name="credential_id" placeholder="CCSE-051026-...">
+                                </div>
+                                <div class="form-group">
+                                    <label>Display Order</label>
+                                    <input type="number" name="sort_order" value="<?= count($certificates) + 1 ?>">
+                                </div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Credential Verification URL (Optional)</label>
+                                    <input type="url" name="credential_url" placeholder="https://...">
+                                </div>
+                                <div class="form-group">
+                                    <label>Certificate File — PDF or Image (Optional, max 20 MB)</label>
+                                    <input type="file" name="cert_image" accept=".pdf,application/pdf,image/*">
+                                </div>
+                            </div>
+
+                            <button type="submit" class="btn btn-primary">Save Certificate</button>
+                        </form>
+                    </div>
+
+                    <div class="admin-panel glass-card">
+                        <h3>Saved Certificates (<?= count($certificates) ?>)</h3>
+                        <div class="admin-list">
+                            <?php foreach ($certificates as $cert): ?>
+                                <div class="admin-list-item">
+                                    <div class="item-main">
+                                        <div class="item-badges">
+                                            <span class="item-pill"><?= e($cert['issuer']) ?></span>
+                                            <span class="mono-inline"><?= e($cert['year']) ?></span>
+                                            <?php if (!empty($cert['image_path'])): ?>
+                                                <span class="item-pill subtle"><?= is_pdf_file($cert['image_path']) ? 'PDF' : 'Image' ?></span>
+                                            <?php endif; ?>
+                                        </div>
+                                        <strong><?= e($cert['title']) ?></strong>
+                                        <?php if (!empty($cert['credential_id'])): ?>
+                                            <p class="mono-inline">ID: <?= e($cert['credential_id']) ?></p>
+                                        <?php endif; ?>
+                                    </div>
+                                    <div class="item-actions">
+                                        <button type="button" class="btn btn-glass btn-sm"
+                                            data-edit-form="certForm"
+                                            data-edit-title="Edit Certificate"
+                                            data-payload='<?= e(json_encode($cert, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
+                                        <form method="POST" action="admin.php?tab=certificates" onsubmit="return confirm('Delete this certificate?');">
+                                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                            <input type="hidden" name="form_type" value="delete_certificate">
+                                            <input type="hidden" name="return_tab" value="certificates">
+                                            <input type="hidden" name="id" value="<?= (int) $cert['id'] ?>">
+                                            <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+
+                <?php elseif ($activeTab === 'skills'): ?>
+                    <div class="admin-panel glass-card" id="formCard">
+                        <div class="panel-header-flex">
+                            <h3 id="skillFormTitle">Add Skill / Application</h3>
+                            <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('skillForm', 'Add Skill / Application')">Cancel Edit</button>
+                        </div>
+
+                        <form method="POST" action="admin.php?tab=skills" id="skillForm">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="form_type" value="save_skill">
+                            <input type="hidden" name="return_tab" value="skills">
+                            <input type="hidden" name="id" value="0">
+
+                            <div class="form-row-3">
+                                <div class="form-group">
+                                    <label>Application / Skill Name *</label>
+                                    <input type="text" name="name" placeholder="Adobe Photoshop" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Category *</label>
+                                    <select name="category" required>
+                                        <option value="Design & Video">Design &amp; Video</option>
+                                        <option value="3D & Modeling">3D &amp; Modeling</option>
+                                        <option value="Office & Productivity">Office &amp; Productivity</option>
+                                        <option value="Frontend Development">Frontend Development</option>
+                                        <option value="Backend Development">Backend Development</option>
+                                        <option value="Database">Database</option>
+                                        <option value="Programming Languages">Programming Languages</option>
+                                        <option value="Tools">Tools</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label>Sort Order</label>
+                                    <input type="number" name="sort_order" value="0">
+                                </div>
+                            </div>
+
+                            <button type="submit" class="btn btn-primary">Save Skill</button>
+                        </form>
+                    </div>
+
+                    <div class="admin-panel glass-card">
+                        <h3>Saved Skills &amp; Applications (<?= count($skills) ?>)</h3>
+                        <div class="admin-item-list">
+                            <?php foreach ($skills as $skill): ?>
+                                <div class="admin-list-item">
+                                    <div class="item-main">
+                                        <div class="item-badges">
+                                            <span class="badge-pill"><?= e($skill['category']) ?></span>
+                                            <span class="mono-inline">#<?= (int) $skill['sort_order'] ?></span>
+                                        </div>
+                                        <strong><?= e($skill['name']) ?></strong>
+                                    </div>
+                                    <div class="item-actions">
+                                        <button type="button" class="btn btn-glass btn-sm"
+                                            data-edit-form="skillForm"
+                                            data-edit-title="Edit Skill / Application"
+                                            data-payload='<?= e(json_encode($skill, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
+                                        <form method="POST" action="admin.php?tab=skills" onsubmit="return confirm('Delete this skill?');">
+                                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                            <input type="hidden" name="form_type" value="delete_skill">
+                                            <input type="hidden" name="return_tab" value="skills">
+                                            <input type="hidden" name="id" value="<?= (int) $skill['id'] ?>">
+                                            <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+
+                <?php elseif ($activeTab === 'projects'): ?>
+                    <div class="admin-panel glass-card" id="formCard">
+                        <div class="panel-header-flex">
+                            <h3 id="projFormTitle">Add Project</h3>
+                            <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('projForm', 'Add Project')">Cancel Edit</button>
+                        </div>
+
+                        <form method="POST" action="admin.php?tab=projects" enctype="multipart/form-data" id="projForm">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="form_type" value="save_project">
+                            <input type="hidden" name="return_tab" value="projects">
+                            <input type="hidden" name="id" value="0">
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Project / Brand Name *</label>
+                                    <input type="text" name="title" placeholder="e.g. Lepas / Elise" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Subtitle / Product Type</label>
+                                    <input type="text" name="subtitle" placeholder="Chery Cars Premium Sub-Brand">
+                                </div>
+                            </div>
+
+                            <div class="form-row-3">
+                                <div class="form-group">
+                                    <label>Category</label>
+                                    <select name="category" id="projectCategorySelect">
+                                        <option value="Website">Website</option>
+                                        <option value="Product Packaging">Product Packaging</option>
+                                        <option value="Video Editing">Video Editing</option>
+                                        <option value="Social Media">Social Media</option>
+                                        <option value="Software / AI">Software / AI</option>
+                                        <option value="__custom__">+ Custom Category...</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label>Year</label>
+                                    <input type="text" name="year" placeholder="2025">
+                                </div>
+                                <div class="form-group">
+                                    <label>Display Order</label>
+                                    <input type="number" name="sort_order" value="<?= count($projects) + 1 ?>">
+                                </div>
+                            </div>
+
+                            <div class="form-group" id="customCategoryGroup" hidden>
+                                <label>New Category Name</label>
+                                <input type="text" name="custom_category" placeholder="e.g. UI Design">
+                            </div>
+
+                            <div class="form-group">
+                                <label>Short Description</label>
+                                <textarea name="description" rows="3" placeholder="Brief summary of what was built or designed..."></textarea>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Live URL (Optional)</label>
+                                    <input type="url" name="project_url" placeholder="https://...">
+                                </div>
+                                <div class="form-group">
+                                    <label>Main Cover — Image or PDF (Optional, max 20 MB)</label>
+                                    <input type="file" name="project_image" accept=".pdf,application/pdf,image/*">
+                                </div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Product Gallery Images — Multiple Photos (for Product Packaging)</label>
+                                    <input type="file" name="gallery_images[]" multiple accept="image/*">
+                                </div>
+                                <div class="form-group" style="display: flex; align-items: flex-end; padding-bottom: 0.45rem;">
+                                    <label class="checkbox-inline">
+                                        <input type="checkbox" name="clear_gallery" value="1">
+                                        <span>Clear old gallery images when saving</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <label class="checkbox-inline" style="margin-bottom: 1rem;">
+                                <input type="checkbox" name="featured" value="1">
+                                <span>Include in Selected Work Deck (Scroll Stacking Cards)</span>
+                            </label>
+
+                            <div>
+                                <button type="submit" class="btn btn-primary">Save Project</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="admin-panel glass-card">
+                        <h3>Saved Projects (<?= count($projects) ?>)</h3>
+                        <div class="admin-list">
+                            <?php foreach ($projects as $proj): ?>
+                                <div class="admin-list-item">
+                                    <div class="item-main">
+                                        <div class="item-badges">
+                                            <span class="item-pill"><?= e($proj['category']) ?></span>
+                                            <span class="mono-inline"><?= e($proj['year']) ?></span>
+                                            <?php if ((int) $proj['featured'] === 1): ?>
+                                                <span class="item-pill subtle">Featured</span>
+                                            <?php endif; ?>
+                                        </div>
+                                        <strong><?= e($proj['title']) ?></strong>
+                                        <?php if (!empty($proj['subtitle'])): ?>
+                                            <p><?= e($proj['subtitle']) ?><?= !empty($proj['project_url']) ? ' · ' . e($proj['project_url']) : '' ?></p>
+                                        <?php endif; ?>
+                                    </div>
+                                    <div class="item-actions">
+                                        <button type="button" class="btn btn-glass btn-sm"
+                                            data-edit-form="projForm"
+                                            data-edit-title="Edit Project"
+                                            data-payload='<?= e(json_encode($proj, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
+                                        <form method="POST" action="admin.php?tab=projects" onsubmit="return confirm('Delete this project?');">
+                                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                            <input type="hidden" name="form_type" value="delete_project">
+                                            <input type="hidden" name="return_tab" value="projects">
+                                            <input type="hidden" name="id" value="<?= (int) $proj['id'] ?>">
+                                            <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+
+                <?php elseif ($activeTab === 'messages'): ?>
+                    <div class="admin-panel glass-card">
+                        <h3>Messages (<?= count($messages) ?>)</h3>
+                        <?php if (empty($messages)): ?>
+                            <p class="empty-state">Your inbox is empty.</p>
+                        <?php else: ?>
+                            <div class="admin-list">
+                                <?php foreach ($messages as $msg): ?>
+                                    <div class="admin-list-item <?= (int) $msg['is_read'] === 0 ? 'is-unread-row' : '' ?>">
+                                        <div class="item-main">
+                                            <div class="item-badges">
+                                                <span class="item-pill"><?= e($msg['purpose']) ?></span>
+                                                <?php if ((int) $msg['is_read'] === 0): ?>
+                                                    <span class="active-pill">Unread</span>
+                                                <?php endif; ?>
+                                                <small class="mono-inline"><?= e($msg['created_at']) ?></small>
+                                            </div>
+                                            <strong><?= e($msg['sender_name']) ?> &lt;<?= e($msg['sender_email']) ?>&gt;</strong>
+                                            <?php if (!empty($msg['subject'])): ?>
+                                                <p><strong>Subject:</strong> <?= e($msg['subject']) ?></p>
+                                            <?php endif; ?>
+                                            <p><?= nl2br(e($msg['message'])) ?></p>
+                                        </div>
+                                        <div class="item-actions">
+                                            <a href="mailto:<?= e($msg['sender_email']) ?>?subject=Re:%20<?= rawurlencode($msg['subject'] ?: $msg['purpose']) ?>" class="btn btn-primary btn-sm">Reply</a>
+                                            <?php if ((int) $msg['is_read'] === 0): ?>
+                                                <form method="POST" action="admin.php?tab=messages">
+                                                    <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                                    <input type="hidden" name="form_type" value="mark_message_read">
+                                                    <input type="hidden" name="return_tab" value="messages">
+                                                    <input type="hidden" name="id" value="<?= (int) $msg['id'] ?>">
+                                                    <button type="submit" class="btn btn-glass btn-sm">Mark Read</button>
+                                                </form>
+                                            <?php endif; ?>
+                                            <form method="POST" action="admin.php?tab=messages" onsubmit="return confirm('Delete this message?');">
+                                                <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                                <input type="hidden" name="form_type" value="delete_message">
+                                                <input type="hidden" name="return_tab" value="messages">
+                                                <input type="hidden" name="id" value="<?= (int) $msg['id'] ?>">
+                                                <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
+                                            </form>
+                                        </div>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+
+                <?php elseif ($activeTab === 'security'): ?>
+                    <div class="admin-panel glass-card" style="max-width: 600px;">
+                        <h3>Update Admin Username &amp; Password</h3>
+                        <p class="panel-desc">Change the default login credentials to keep your dashboard secure.</p>
+
+                        <form method="POST" action="admin.php?tab=security">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="form_type" value="update_credentials">
+                            <input type="hidden" name="return_tab" value="security">
+
+                            <div class="form-group">
+                                <label>Admin Username</label>
+                                <input type="text" name="new_username" value="<?= e($_SESSION['admin_username'] ?? 'admin') ?>" required>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Current Password *</label>
+                                <input type="password" name="current_password" required placeholder="Enter current password">
+                            </div>
+
+                            <div class="form-group">
+                                <label>New Password (leave blank to keep current password)</label>
+                                <input type="password" name="new_password" placeholder="At least 6 characters recommended">
+                            </div>
+
+                            <button type="submit" class="btn btn-primary">Update Credentials</button>
+                        </form>
+                    </div>
+                <?php endif; ?>
+            </div>
+        </div>
+    <?php endif; ?>
+
+    <script src="assets/js/admin.js"></script>
+</body>
+</html>
