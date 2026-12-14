@@ -157,6 +157,7 @@ function init_schema(PDO $pdo): void
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL,
             course TEXT NOT NULL DEFAULT '',
+            lecturer TEXT NOT NULL DEFAULT '',
             semester TEXT NOT NULL DEFAULT '',
             year TEXT NOT NULL DEFAULT '',
             description TEXT NOT NULL DEFAULT '',
@@ -227,7 +228,44 @@ function init_schema(PDO $pdo): void
         $pdo->exec("ALTER TABLE projects ADD COLUMN gallery_images TEXT NOT NULL DEFAULT '[]'");
     }
 
+    // Ensure lecturer column exists on mini_projects table
+    $miniCols = array_column($pdo->query("PRAGMA table_info(mini_projects)")->fetchAll(), 'name');
+    if (!in_array('lecturer', $miniCols, true)) {
+        $pdo->exec("ALTER TABLE mini_projects ADD COLUMN lecturer TEXT NOT NULL DEFAULT ''");
+    }
+
     seed_skills_if_empty($pdo);
+    seed_mini_projects_once($pdo);
+}
+
+/**
+ * Seed the initial mini projects a single time. PRAGMA user_version records
+ * that it ran, so entries deleted later from the admin panel stay deleted.
+ */
+function seed_mini_projects_once(PDO $pdo): void
+{
+    if ((int) $pdo->query("PRAGMA user_version")->fetchColumn() >= 1) {
+        return;
+    }
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM mini_projects WHERE demo_url = ?");
+    $stmt->execute(['https://kelompok2.irfdesign.id/']);
+    if ((int) $stmt->fetchColumn() === 0) {
+        $pdo->prepare("
+            INSERT INTO mini_projects (title, course, lecturer, year, description, demo_url, sort_order)
+            VALUES (:title, :course, :lecturer, :year, :description, :demo_url, :sort_order)
+        ")->execute([
+            ':title' => 'Kelompok 2 — Praktikum Sistem Basis Data',
+            ':course' => 'Praktikum Sistem Basis Data',
+            ':lecturer' => 'Ir. Ade Davy Wiranata, M.Kom',
+            ':year' => '2026',
+            ':description' => 'Group project application built for the Database Systems lab course.',
+            ':demo_url' => 'https://kelompok2.irfdesign.id/',
+            ':sort_order' => 1,
+        ]);
+    }
+
+    $pdo->exec("PRAGMA user_version = 1");
 }
 
 /**

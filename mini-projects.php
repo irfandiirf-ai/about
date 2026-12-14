@@ -65,6 +65,9 @@ require __DIR__ . '/includes/header.php';
                                     <?= e(implode(' · ', $metaParts)) ?><?= (!empty($metaParts) && !empty($mp['year'])) ? ' · ' : '' ?><?= e($mp['year']) ?>
                                 </p>
                             <?php endif; ?>
+                            <?php if (!empty($mp['lecturer'])): ?>
+                                <p class="mini-lecturer">Lecturer: <?= e($mp['lecturer']) ?></p>
+                            <?php endif; ?>
                             <?php if (!empty($mp['description'])): ?>
                                 <p class="project-desc"><?= e($mp['description']) ?></p>
                             <?php endif; ?>
