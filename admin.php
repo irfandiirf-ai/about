@@ -49,7 +49,7 @@ if (!is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['f
 }
 
 $activeTab = $_GET['tab'] ?? 'overview';
-$validTabs = ['overview', 'profile', 'publications', 'experiences', 'educations', 'certificates', 'skills', 'projects', 'messages', 'security'];
+$validTabs = ['overview', 'profile', 'publications', 'experiences', 'educations', 'certificates', 'skills', 'projects', 'mini_projects', 'messages', 'security'];
 if (!in_array($activeTab, $validTabs, true)) {
     $activeTab = 'overview';
 }
@@ -381,6 +381,58 @@ if (is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['flash_success'] = 'Project removed.';
                 break;
 
+            case 'save_mini_project':
+                $id = (int) ($_POST['id'] ?? 0);
+                $title = trim((string) ($_POST['title'] ?? ''));
+                if ($title === '') {
+                    throw new RuntimeException('Mini project title is required.');
+                }
+                $uploadedImg = handle_image_upload('mini_image', 'mini', false);
+                $existingPath = '';
+                if ($id > 0) {
+                    $stmtOld = $pdo->prepare("SELECT image_path FROM mini_projects WHERE id = :id");
+                    $stmtOld->execute([':id' => $id]);
+                    $existingPath = (string) ($stmtOld->fetchColumn() ?: '');
+                }
+
+                $params = [
+                    ':title' => $title,
+                    ':course' => trim((string) ($_POST['course'] ?? '')),
+                    ':semester' => trim((string) ($_POST['semester'] ?? '')),
+                    ':year' => trim((string) ($_POST['year'] ?? '')),
+                    ':description' => trim((string) ($_POST['description'] ?? '')),
+                    ':tech_stack' => trim((string) ($_POST['tech_stack'] ?? '')),
+                    ':repo_url' => trim((string) ($_POST['repo_url'] ?? '')),
+                    ':demo_url' => trim((string) ($_POST['demo_url'] ?? '')),
+                    ':image_path' => $uploadedImg ?? $existingPath,
+                    ':sort_order' => (int) ($_POST['sort_order'] ?? 0),
+                ];
+
+                if ($id > 0) {
+                    $params[':id'] = $id;
+                    $pdo->prepare("
+                        UPDATE mini_projects SET
+                            title = :title, course = :course, semester = :semester, year = :year,
+                            description = :description, tech_stack = :tech_stack, repo_url = :repo_url,
+                            demo_url = :demo_url, image_path = :image_path, sort_order = :sort_order
+                        WHERE id = :id
+                    ")->execute($params);
+                    $_SESSION['flash_success'] = 'Mini project updated.';
+                } else {
+                    $pdo->prepare("
+                        INSERT INTO mini_projects (title, course, semester, year, description, tech_stack, repo_url, demo_url, image_path, sort_order)
+                        VALUES (:title, :course, :semester, :year, :description, :tech_stack, :repo_url, :demo_url, :image_path, :sort_order)
+                    ")->execute($params);
+                    $_SESSION['flash_success'] = 'New mini project added.';
+                }
+                break;
+
+            case 'delete_mini_project':
+                $id = (int) ($_POST['id'] ?? 0);
+                $pdo->prepare("DELETE FROM mini_projects WHERE id = :id")->execute([':id' => $id]);
+                $_SESSION['flash_success'] = 'Mini project removed.';
+                break;
+
             case 'mark_message_read':
                 $id = (int) ($_POST['id'] ?? 0);
                 $pdo->prepare("UPDATE messages SET is_read = 1 WHERE id = :id")->execute([':id' => $id]);
@@ -467,6 +519,7 @@ $educations = is_admin_logged_in() ? $pdo->query("SELECT * FROM educations ORDER
 $certificates = is_admin_logged_in() ? $pdo->query("SELECT * FROM certificates ORDER BY sort_order ASC, year DESC, id DESC")->fetchAll() : [];
 $skills = is_admin_logged_in() ? $pdo->query("SELECT * FROM skills ORDER BY sort_order ASC, id ASC")->fetchAll() : [];
 $projects = is_admin_logged_in() ? $pdo->query("SELECT * FROM projects ORDER BY sort_order ASC, year DESC, id DESC")->fetchAll() : [];
+$miniProjects = is_admin_logged_in() ? $pdo->query("SELECT * FROM mini_projects ORDER BY sort_order ASC, year DESC, id DESC")->fetchAll() : [];
 $messages = is_admin_logged_in() ? $pdo->query("SELECT * FROM messages ORDER BY is_read ASC, id DESC")->fetchAll() : [];
 $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) $m['is_read'] === 0));
 ?>
@@ -593,6 +646,10 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                         <span>Projects</span>
                         <span class="nav-count"><?= count($projects) ?></span>
                     </a>
+                    <a href="admin.php?tab=mini_projects" class="sidebar-link <?= $activeTab === 'mini_projects' ? 'active' : '' ?>">
+                        <span>Mini Projects</span>
+                        <span class="nav-count"><?= count($miniProjects) ?></span>
+                    </a>
                     <a href="admin.php?tab=messages" class="sidebar-link <?= $activeTab === 'messages' ? 'active' : '' ?>">
                         <span>Inbox</span>
                         <?php if ($unreadCount > 0): ?>
@@ -630,6 +687,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                         'certificates' => 'Certificates & Courses',
                                         'skills' => 'Skills & Applications',
                                         'projects' => 'Projects',
+                                        'mini_projects' => 'Mini Projects (College Apps)',
                                         'messages' => 'Contact Inbox',
                                         'security' => 'Account Security',
                                     ];
@@ -1395,6 +1453,115 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                             <input type="hidden" name="form_type" value="delete_project">
                                             <input type="hidden" name="return_tab" value="projects">
                                             <input type="hidden" name="id" value="<?= (int) $proj['id'] ?>">
+                                            <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+
+                <?php elseif ($activeTab === 'mini_projects'): ?>
+                    <div class="admin-panel glass-card" id="formCard">
+                        <div class="panel-header-flex">
+                            <h3 id="miniFormTitle">Add Mini Project</h3>
+                            <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('miniForm', 'Add Mini Project')">Cancel Edit</button>
+                        </div>
+
+                        <form method="POST" action="admin.php?tab=mini_projects" enctype="multipart/form-data" id="miniForm">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="form_type" value="save_mini_project">
+                            <input type="hidden" name="return_tab" value="mini_projects">
+                            <input type="hidden" name="id" value="0">
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>App / Project Name *</label>
+                                    <input type="text" name="title" placeholder="e.g. Library Management System" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Course (Mata Kuliah)</label>
+                                    <input type="text" name="course" placeholder="e.g. Pemrograman Web">
+                                </div>
+                            </div>
+
+                            <div class="form-row-3">
+                                <div class="form-group">
+                                    <label>Semester</label>
+                                    <input type="text" name="semester" placeholder="e.g. Semester 3">
+                                </div>
+                                <div class="form-group">
+                                    <label>Year</label>
+                                    <input type="text" name="year" placeholder="2025">
+                                </div>
+                                <div class="form-group">
+                                    <label>Display Order</label>
+                                    <input type="number" name="sort_order" value="<?= count($miniProjects) + 1 ?>">
+                                </div>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Short Description</label>
+                                <textarea name="description" rows="3" placeholder="What the app does and what you built..."></textarea>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Tech Stack (comma separated)</label>
+                                <input type="text" name="tech_stack" placeholder="PHP, MySQL, Bootstrap">
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>Source Code URL (Optional)</label>
+                                    <input type="url" name="repo_url" placeholder="https://github.com/...">
+                                </div>
+                                <div class="form-group">
+                                    <label>Live Demo URL (Optional)</label>
+                                    <input type="url" name="demo_url" placeholder="https://...">
+                                </div>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Screenshot (Optional)</label>
+                                <input type="file" name="mini_image" accept="image/*">
+                            </div>
+
+                            <div>
+                                <button type="submit" class="btn btn-primary">Save Mini Project</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="admin-panel glass-card">
+                        <h3>Saved Mini Projects (<?= count($miniProjects) ?>)</h3>
+                        <?php if (empty($miniProjects)): ?>
+                            <p class="empty-state">No mini projects yet.</p>
+                        <?php endif; ?>
+                        <div class="admin-list">
+                            <?php foreach ($miniProjects as $mp): ?>
+                                <div class="admin-list-item">
+                                    <div class="item-main">
+                                        <div class="item-badges">
+                                            <?php if (!empty($mp['course'])): ?>
+                                                <span class="item-pill"><?= e($mp['course']) ?></span>
+                                            <?php endif; ?>
+                                            <span class="mono-inline"><?= e($mp['year']) ?></span>
+                                        </div>
+                                        <strong><?= e($mp['title']) ?></strong>
+                                        <?php if (!empty($mp['tech_stack'])): ?>
+                                            <p><?= e($mp['tech_stack']) ?></p>
+                                        <?php endif; ?>
+                                    </div>
+                                    <div class="item-actions">
+                                        <button type="button" class="btn btn-glass btn-sm"
+                                            data-edit-form="miniForm"
+                                            data-edit-title="Edit Mini Project"
+                                            data-payload='<?= e(json_encode($mp, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
+                                        <form method="POST" action="admin.php?tab=mini_projects" onsubmit="return confirm('Delete this mini project?');">
+                                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                            <input type="hidden" name="form_type" value="delete_mini_project">
+                                            <input type="hidden" name="return_tab" value="mini_projects">
+                                            <input type="hidden" name="id" value="<?= (int) $mp['id'] ?>">
                                             <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
                                         </form>
                                     </div>
