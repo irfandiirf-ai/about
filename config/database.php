@@ -239,36 +239,71 @@ function init_schema(PDO $pdo): void
 }
 
 /**
- * Seed the initial mini projects a single time. PRAGMA user_version records
- * that it ran, so entries deleted later from the admin panel stay deleted.
+ * Seed the mini projects in numbered batches. PRAGMA user_version records the
+ * last batch applied, so each batch runs once and entries deleted later from
+ * the admin panel stay deleted. To add more later, append a new batch.
  */
 function seed_mini_projects_once(PDO $pdo): void
 {
-    if ((int) $pdo->query("PRAGMA user_version")->fetchColumn() >= 1) {
+    $batches = [
+        1 => [[
+            'title' => 'BookBase FTII UHAMKA',
+            'course' => 'Praktikum Sistem Basis Data',
+            'lecturer' => 'Ir. Ade Davy Wiranata, M.Kom',
+            'semester' => 'Class 3F',
+            'year' => '2026',
+            'description' => 'Digital library for FTII UHAMKA: members search the catalog, borrow books, and track their loan history, while staff manage the collection through a librarian portal. Built by Group 2; I worked as the back-end developer.',
+            'tech_stack' => 'PHP, MySQL, Tailwind CSS',
+            'repo_url' => '',
+            'demo_url' => 'https://kelompok2.irfdesign.id/',
+            'image_path' => 'uploads/mini_bookbase.webp',
+            'sort_order' => 1,
+        ]],
+        2 => [[
+            'title' => 'StegaLSB — Image Steganography',
+            'course' => 'Kriptografi dan Keamanan Informasi',
+            'lecturer' => 'Nuroji, M.Kom.',
+            'semester' => '',
+            'year' => '2026',
+            'description' => 'Web app that hides and extracts secret text inside RGB image pixels using Least Significant Bit (1-bit / 2-bit) steganography, with optional AES-256-GCM encryption, MSE/PSNR quality metrics, bit-plane visualisation, and lossless PNG output. Group 1 assignment with Ramahadi Pratama.',
+            'tech_stack' => 'HTML, CSS, JavaScript, Web Crypto API',
+            'repo_url' => 'https://github.com/irfandiirf-ai/steganografi2',
+            'demo_url' => 'https://irfandiirf-ai.github.io/steganografi2/',
+            'image_path' => 'uploads/mini_stegalsb.webp',
+            'sort_order' => 2,
+        ]],
+    ];
+
+    $applied = (int) $pdo->query("PRAGMA user_version")->fetchColumn();
+    $latest = max(array_keys($batches));
+    if ($applied >= $latest) {
         return;
     }
 
-    $stmt = $pdo->prepare("SELECT COUNT(*) FROM mini_projects WHERE demo_url = ?");
-    $stmt->execute(['https://kelompok2.irfdesign.id/']);
-    if ((int) $stmt->fetchColumn() === 0) {
-        $pdo->prepare("
-            INSERT INTO mini_projects (title, course, lecturer, semester, year, description, tech_stack, demo_url, image_path, sort_order)
-            VALUES (:title, :course, :lecturer, :semester, :year, :description, :tech_stack, :demo_url, :image_path, :sort_order)
-        ")->execute([
-            ':title' => 'BookBase FTII UHAMKA',
-            ':course' => 'Praktikum Sistem Basis Data',
-            ':lecturer' => 'Ir. Ade Davy Wiranata, M.Kom',
-            ':semester' => 'Class 3F',
-            ':year' => '2026',
-            ':description' => 'Digital library for FTII UHAMKA: members search the catalog, borrow books, and track their loan history, while staff manage the collection through a librarian portal. Built by Group 2; I worked as the back-end developer.',
-            ':tech_stack' => 'PHP, MySQL, Tailwind CSS',
-            ':demo_url' => 'https://kelompok2.irfdesign.id/',
-            ':image_path' => 'uploads/mini_bookbase.webp',
-            ':sort_order' => 1,
-        ]);
+    $exists = $pdo->prepare("SELECT COUNT(*) FROM mini_projects WHERE demo_url = ?");
+    $insert = $pdo->prepare("
+        INSERT INTO mini_projects (title, course, lecturer, semester, year, description, tech_stack, repo_url, demo_url, image_path, sort_order)
+        VALUES (:title, :course, :lecturer, :semester, :year, :description, :tech_stack, :repo_url, :demo_url, :image_path, :sort_order)
+    ");
+
+    foreach ($batches as $version => $rows) {
+        if ($version <= $applied) {
+            continue;
+        }
+        foreach ($rows as $row) {
+            $exists->execute([$row['demo_url']]);
+            if ((int) $exists->fetchColumn() > 0) {
+                continue;
+            }
+            $params = [];
+            foreach ($row as $key => $value) {
+                $params[':' . $key] = $value;
+            }
+            $insert->execute($params);
+        }
     }
 
-    $pdo->exec("PRAGMA user_version = 1");
+    $pdo->exec("PRAGMA user_version = " . (int) $latest);
 }
 
 /**
