@@ -31,65 +31,105 @@ require __DIR__ . '/includes/header.php';
                 <p>No mini projects have been added yet.</p>
             </div>
         <?php else: ?>
-            <div class="projects-grid" id="miniProjectsGrid">
+            <div class="mini-showcase" id="miniProjectsList">
                 <?php foreach ($miniProjects as $i => $mp): ?>
                     <?php
                         $hasImage = !empty($mp['image_path']) && file_exists(__DIR__ . '/' . $mp['image_path']);
-                        $techItems = array_filter(array_map('trim', explode(',', (string) $mp['tech_stack'])));
-                        $metaParts = array_filter([$mp['course'], $mp['semester']]);
+                        $techItems = array_values(array_filter(array_map('trim', explode(',', (string) $mp['tech_stack']))));
+                        $demoHost = !empty($mp['demo_url']) ? (string) parse_url($mp['demo_url'], PHP_URL_HOST) : '';
+                        $frameUrl = $demoHost !== '' ? $demoHost . rtrim((string) parse_url($mp['demo_url'], PHP_URL_PATH), '/') : 'localhost';
+                        $number = str_pad((string) ($i + 1), 2, '0', STR_PAD_LEFT);
+                        $primaryLink = $mp['demo_url'] ?: $mp['repo_url'];
                     ?>
-                    <article class="project-card glass-card mini-project-card" data-scroll="up" style="--delay: <?= ($i % 3) * 85 ?>ms">
-                        <div class="project-preview">
-                            <?php if ($hasImage): ?>
-                                <img src="<?= e($mp['image_path']) ?>" alt="<?= e($mp['title']) ?>" loading="lazy">
+                    <article class="mini-row <?= $i % 2 === 1 ? 'is-flipped' : '' ?>" data-scroll="up" style="--delay: 60ms">
+                        <div class="mini-media">
+                            <?php if (!empty($primaryLink)): ?>
+                                <a href="<?= e($primaryLink) ?>" target="_blank" rel="noopener noreferrer" class="mini-browser" aria-label="Open <?= e($mp['title']) ?>">
                             <?php else: ?>
-                                <div class="project-placeholder">
-                                    <div class="placeholder-top-meta">
-                                        <span><?= e($mp['course'] ?: 'Mini Project') ?></span>
-                                        <span><?= e($mp['year']) ?></span>
-                                    </div>
-                                    <div class="placeholder-brand">
-                                        <strong><?= e($mp['title']) ?></strong>
-                                        <?php if (!empty($techItems)): ?>
-                                            <small><?= e(implode(' · ', array_slice($techItems, 0, 3))) ?></small>
-                                        <?php endif; ?>
-                                    </div>
+                                <div class="mini-browser">
+                            <?php endif; ?>
+                                <div class="mini-browser-bar" aria-hidden="true">
+                                    <span class="mini-dots"><i></i><i></i><i></i></span>
+                                    <span class="mini-url"><?= e($frameUrl) ?></span>
+                                </div>
+                                <div class="mini-browser-view">
+                                    <?php if ($hasImage): ?>
+                                        <img src="<?= e($mp['image_path']) ?>" alt="Screenshot of <?= e($mp['title']) ?>" loading="lazy">
+                                    <?php else: ?>
+                                        <div class="mini-view-placeholder">
+                                            <strong><?= e($mp['title']) ?></strong>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
+                            <?php if (!empty($primaryLink)): ?>
+                                </a>
+                            <?php else: ?>
                                 </div>
                             <?php endif; ?>
                         </div>
 
-                        <div class="project-body">
-                            <h3 class="project-title"><?= e($mp['title']) ?></h3>
-                            <?php if (!empty($metaParts) || !empty($mp['year'])): ?>
-                                <p class="project-subtitle">
-                                    <?= e(implode(' · ', $metaParts)) ?><?= (!empty($metaParts) && !empty($mp['year'])) ? ' · ' : '' ?><?= e($mp['year']) ?>
-                                </p>
-                            <?php endif; ?>
-                            <?php if (!empty($mp['lecturer'])): ?>
-                                <p class="mini-lecturer">Lecturer: <?= e($mp['lecturer']) ?></p>
-                            <?php endif; ?>
+                        <div class="mini-info">
+                            <div class="mini-kicker">
+                                <span class="mini-num"><?= e($number) ?></span>
+                                <?php if (!empty($mp['course'])): ?>
+                                    <span class="mini-course"><?= e($mp['course']) ?></span>
+                                <?php endif; ?>
+                            </div>
+
+                            <h2 class="mini-title"><?= e($mp['title']) ?></h2>
+
+                            <dl class="mini-meta">
+                                <?php if (!empty($mp['lecturer'])): ?>
+                                    <div>
+                                        <dt>Lecturer</dt>
+                                        <dd><?= e($mp['lecturer']) ?></dd>
+                                    </div>
+                                <?php endif; ?>
+                                <?php if (!empty($mp['semester'])): ?>
+                                    <div>
+                                        <dt>Class</dt>
+                                        <dd><?= e($mp['semester']) ?></dd>
+                                    </div>
+                                <?php endif; ?>
+                                <?php if (!empty($mp['year'])): ?>
+                                    <div>
+                                        <dt>Year</dt>
+                                        <dd><?= e($mp['year']) ?></dd>
+                                    </div>
+                                <?php endif; ?>
+                            </dl>
+
                             <?php if (!empty($mp['description'])): ?>
-                                <p class="project-desc"><?= e($mp['description']) ?></p>
+                                <p class="mini-desc"><?= e($mp['description']) ?></p>
                             <?php endif; ?>
 
                             <?php if (!empty($techItems)): ?>
-                                <div class="pub-tags mini-tech">
+                                <ul class="mini-tech-icons" aria-label="Built with">
                                     <?php foreach ($techItems as $tech): ?>
-                                        <span class="tag-chip"><?= e($tech) ?></span>
+                                        <?php $iconKey = brand_icon_key_for_skill($tech); ?>
+                                        <?php if ($iconKey !== null): ?>
+                                            <li class="mini-tech-icon" title="<?= e($tech) ?>" data-label="<?= e($tech) ?>">
+                                                <?= brand_icon($iconKey, 'brand-svg-icon') ?>
+                                                <span class="visually-hidden"><?= e($tech) ?></span>
+                                            </li>
+                                        <?php else: ?>
+                                            <li class="mini-tech-text"><?= e($tech) ?></li>
+                                        <?php endif; ?>
                                     <?php endforeach; ?>
-                                </div>
+                                </ul>
                             <?php endif; ?>
 
-                            <?php if (!empty($mp['repo_url']) || !empty($mp['demo_url'])): ?>
-                                <div class="project-footer" style="display: flex; gap: 1rem; flex-wrap: wrap;">
-                                    <?php if (!empty($mp['repo_url'])): ?>
-                                        <a href="<?= e($mp['repo_url']) ?>" target="_blank" rel="noopener noreferrer" class="project-link">
-                                            <span>Source Code</span><span>↗</span>
+                            <?php if (!empty($mp['demo_url']) || !empty($mp['repo_url'])): ?>
+                                <div class="mini-actions">
+                                    <?php if (!empty($mp['demo_url'])): ?>
+                                        <a href="<?= e($mp['demo_url']) ?>" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">
+                                            <span>Live Demo ↗</span>
                                         </a>
                                     <?php endif; ?>
-                                    <?php if (!empty($mp['demo_url'])): ?>
-                                        <a href="<?= e($mp['demo_url']) ?>" target="_blank" rel="noopener noreferrer" class="project-link">
-                                            <span>Live Demo</span><span>↗</span>
+                                    <?php if (!empty($mp['repo_url'])): ?>
+                                        <a href="<?= e($mp['repo_url']) ?>" target="_blank" rel="noopener noreferrer" class="btn btn-glass btn-sm">
+                                            <?= stripos($mp['repo_url'], 'github.com') !== false ? brand_icon('github', 'brand-svg-icon is-sm') : '' ?>
+                                            <span>Source Code</span>
                                         </a>
                                     <?php endif; ?>
                                 </div>
