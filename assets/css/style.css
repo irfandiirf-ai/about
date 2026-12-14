@@ -3722,3 +3722,9 @@ html[data-theme="dark"] {
     text-align: center;
     color: var(--text-muted);
 }
+
+.mini-lecturer {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    margin: -0.3rem 0 0.55rem;
+}

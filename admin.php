@@ -398,6 +398,7 @@ if (is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $params = [
                     ':title' => $title,
                     ':course' => trim((string) ($_POST['course'] ?? '')),
+                    ':lecturer' => trim((string) ($_POST['lecturer'] ?? '')),
                     ':semester' => trim((string) ($_POST['semester'] ?? '')),
                     ':year' => trim((string) ($_POST['year'] ?? '')),
                     ':description' => trim((string) ($_POST['description'] ?? '')),
@@ -412,7 +413,7 @@ if (is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $params[':id'] = $id;
                     $pdo->prepare("
                         UPDATE mini_projects SET
-                            title = :title, course = :course, semester = :semester, year = :year,
+                            title = :title, course = :course, lecturer = :lecturer, semester = :semester, year = :year,
                             description = :description, tech_stack = :tech_stack, repo_url = :repo_url,
                             demo_url = :demo_url, image_path = :image_path, sort_order = :sort_order
                         WHERE id = :id
@@ -420,8 +421,8 @@ if (is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['flash_success'] = 'Mini project updated.';
                 } else {
                     $pdo->prepare("
-                        INSERT INTO mini_projects (title, course, semester, year, description, tech_stack, repo_url, demo_url, image_path, sort_order)
-                        VALUES (:title, :course, :semester, :year, :description, :tech_stack, :repo_url, :demo_url, :image_path, :sort_order)
+                        INSERT INTO mini_projects (title, course, lecturer, semester, year, description, tech_stack, repo_url, demo_url, image_path, sort_order)
+                        VALUES (:title, :course, :lecturer, :semester, :year, :description, :tech_stack, :repo_url, :demo_url, :image_path, :sort_order)
                     ")->execute($params);
                     $_SESSION['flash_success'] = 'New mini project added.';
                 }
@@ -1483,6 +1484,11 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                     <label>Course (Mata Kuliah)</label>
                                     <input type="text" name="course" placeholder="e.g. Pemrograman Web">
                                 </div>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Lecturer (Dosen Pengampu)</label>
+                                <input type="text" name="lecturer" placeholder="e.g. Ir. Nama Dosen, M.Kom">
                             </div>
 
                             <div class="form-row-3">
