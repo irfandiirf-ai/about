@@ -252,15 +252,18 @@ function seed_mini_projects_once(PDO $pdo): void
     $stmt->execute(['https://kelompok2.irfdesign.id/']);
     if ((int) $stmt->fetchColumn() === 0) {
         $pdo->prepare("
-            INSERT INTO mini_projects (title, course, lecturer, year, description, demo_url, sort_order)
-            VALUES (:title, :course, :lecturer, :year, :description, :demo_url, :sort_order)
+            INSERT INTO mini_projects (title, course, lecturer, semester, year, description, tech_stack, demo_url, image_path, sort_order)
+            VALUES (:title, :course, :lecturer, :semester, :year, :description, :tech_stack, :demo_url, :image_path, :sort_order)
         ")->execute([
-            ':title' => 'Kelompok 2 — Praktikum Sistem Basis Data',
+            ':title' => 'BookBase FTII UHAMKA',
             ':course' => 'Praktikum Sistem Basis Data',
             ':lecturer' => 'Ir. Ade Davy Wiranata, M.Kom',
+            ':semester' => 'Class 3F',
             ':year' => '2026',
-            ':description' => 'Group project application built for the Database Systems lab course.',
+            ':description' => 'Digital library for FTII UHAMKA: members search the catalog, borrow books, and track their loan history, while staff manage the collection through a librarian portal. Built by Group 2; I worked as the back-end developer.',
+            ':tech_stack' => 'PHP, MySQL, Tailwind CSS',
             ':demo_url' => 'https://kelompok2.irfdesign.id/',
+            ':image_path' => 'uploads/mini_bookbase.webp',
             ':sort_order' => 1,
         ]);
     }
