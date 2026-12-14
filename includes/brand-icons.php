@@ -199,6 +199,17 @@ if (!function_exists('brand_icon')) {
                 . '<path d="M4.1 12c0 3.2 1.9 5.9 4.6 7.2L4.8 8.5A7.9 7.9 0 0 0 4.1 12zm13.2-.4c0-1-.3-1.7-.7-2.2-.4-.6-.8-1.2-.8-1.8 0-.7.5-1.4 1.3-1.4h.1A7.9 7.9 0 0 0 12 4.1a7.9 7.9 0 0 0-6.6 3.6h.5c.8 0 2.1-.1 2.1-.1.4 0 .5.6.1.7 0 0-.4.1-.9.1l2.8 8.3 1.7-5-1.2-3.3c-.4 0-.8-.1-.8-.1-.4 0-.4-.7.1-.7 0 0 1.3.1 2.1.1.8 0 2.1-.1 2.1-.1.4 0 .5.6.1.7 0 0-.4.1-.9.1l2.8 8.2.8-2.6c.3-1 .6-1.8.6-2.5zm-5.2 1.1-2.3 6.7c.7.2 1.4.3 2.2.3.9 0 1.8-.2 2.6-.5l-2.5-6.5zm6.8-4.5c0 .3.1.6.1 1 0 1-.2 2.1-.7 3.5l-2.7 7.8A7.9 7.9 0 0 0 19.9 12c0-1.4-.4-2.7-1-3.8z" fill="#FFFFFF"/>'
                 . '</svg>',
 
+            'tailwind' => '<svg class="' . $cls . '" viewBox="0 0 24 24" aria-hidden="true">'
+                . '<path d="M12 4.8c-3.2 0-5.2 1.6-6 4.8 1.2-1.6 2.6-2.2 4.2-1.8.91.23 1.57.89 2.29 1.62C13.67 10.62 15.03 12 18 12c3.2 0 5.2-1.6 6-4.8-1.2 1.6-2.6 2.2-4.2 1.8-.91-.23-1.57-.89-2.29-1.62C16.34 6.18 14.98 4.8 12 4.8zM6 12c-3.2 0-5.2 1.6-6 4.8 1.2-1.6 2.6-2.2 4.2-1.8.91.23 1.57.89 2.29 1.62 1.18 1.2 2.54 2.58 5.51 2.58 3.2 0 5.2-1.6 6-4.8-1.2 1.6-2.6 2.2-4.2 1.8-.91-.23-1.57-.89-2.29-1.62C10.34 13.38 8.98 12 6 12z" fill="#06B6D4"/>'
+                . '</svg>',
+
+            'webcrypto' => '<svg class="' . $cls . '" viewBox="0 0 24 24" aria-hidden="true">'
+                . '<path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3z" fill="#0F9D58"/>'
+                . '<rect x="8.5" y="10.5" width="7" height="6" rx="1.2" fill="#FFFFFF"/>'
+                . '<path d="M10 10.5V9a2 2 0 0 1 4 0v1.5" fill="none" stroke="#FFFFFF" stroke-width="1.6"/>'
+                . '<circle cx="12" cy="13.5" r="1" fill="#0F9D58"/>'
+                . '</svg>',
+
             default => '<svg class="' . $cls . '" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
                 . '<circle cx="12" cy="12" r="9"></circle>'
                 . '<path d="m9 12 2 2 4-4"></path>'
@@ -206,32 +217,35 @@ if (!function_exists('brand_icon')) {
         };
     }
 
-    function brand_icon_for_skill(string $skillName, string $class = 'brand-svg-icon'): string
+    /**
+     * Map a skill or technology name to a brand_icon() key, or null when no icon matches.
+     */
+    function brand_icon_key_for_skill(string $skillName): ?string
     {
         $low = strtolower(trim($skillName));
-        if (str_contains($low, 'photoshop')) return brand_icon('photoshop', $class);
-        if (str_contains($low, 'illustrator')) return brand_icon('illustrator', $class);
-        if (str_contains($low, 'after effect')) return brand_icon('aftereffects', $class);
-        if (str_contains($low, 'premiere')) return brand_icon('premiere', $class);
-        if (str_contains($low, 'capcut')) return brand_icon('capcut', $class);
-        if (str_contains($low, 'canva')) return brand_icon('canva', $class);
-        if (str_contains($low, 'sketchup')) return brand_icon('sketchup', $class);
-        if (str_contains($low, 'blender')) return brand_icon('blender', $class);
-        if (str_contains($low, 'office')) return brand_icon('msoffice', $class);
-        if (str_contains($low, 'html')) return brand_icon('html', $class);
-        if (str_contains($low, 'css')) return brand_icon('css', $class);
-        if (str_contains($low, 'javascript') || $low === 'js') return brand_icon('javascript', $class);
-        if (str_contains($low, 'php')) return brand_icon('php', $class);
-        if (str_contains($low, 'laravel')) return brand_icon('laravel', $class);
-        if (str_contains($low, 'wordpress')) return brand_icon('wordpress', $class);
-        if (str_contains($low, 'mysql')) return brand_icon('mysql', $class);
-        if (str_contains($low, 'python')) return brand_icon('python', $class);
-        if (str_contains($low, 'c++') || str_contains($low, 'cpp')) return brand_icon('cpp', $class);
-        if (str_contains($low, 'visual studio code') || str_contains($low, 'vs code')) return brand_icon('vscode', $class);
-        if (str_contains($low, 'visual studio')) return brand_icon('visualstudio', $class);
-        if (str_contains($low, 'github')) return brand_icon('github', $class);
-        if (str_contains($low, 'git')) return brand_icon('git', $class);
-        return brand_icon('default', $class);
+        $map = [
+            'photoshop' => 'photoshop', 'illustrator' => 'illustrator', 'after effect' => 'aftereffects',
+            'premiere' => 'premiere', 'capcut' => 'capcut', 'canva' => 'canva', 'sketchup' => 'sketchup',
+            'blender' => 'blender', 'office' => 'msoffice', 'tailwind' => 'tailwind', 'html' => 'html',
+            'css' => 'css', 'javascript' => 'javascript', 'php' => 'php', 'laravel' => 'laravel',
+            'wordpress' => 'wordpress', 'mysql' => 'mysql', 'python' => 'python', 'c++' => 'cpp', 'cpp' => 'cpp',
+            'visual studio code' => 'vscode', 'vs code' => 'vscode', 'visual studio' => 'visualstudio',
+            'github' => 'github', 'git' => 'git', 'web crypto' => 'webcrypto',
+        ];
+        if ($low === 'js') {
+            return 'javascript';
+        }
+        foreach ($map as $needle => $key) {
+            if (str_contains($low, $needle)) {
+                return $key;
+            }
+        }
+        return null;
+    }
+
+    function brand_icon_for_skill(string $skillName, string $class = 'brand-svg-icon'): string
+    {
+        return brand_icon(brand_icon_key_for_skill($skillName) ?? 'default', $class);
     }
 
     function brand_icon_for_issuer(string $issuer, string $class = 'brand-svg-icon'): string
