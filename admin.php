@@ -13,7 +13,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'logout') {
         setcookie(session_name(), '', time() - 42000, $params['path'], $params['domain'], $params['secure'], $params['httponly']);
     }
     session_destroy();
-    header('Location: admin.php');
+    header('Location: admin');
     exit;
 }
 
@@ -40,7 +40,7 @@ if (!is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['f
             $_SESSION['admin_logged_in'] = true;
             $_SESSION['admin_id'] = (int) $adminRow['id'];
             $_SESSION['admin_username'] = $adminRow['username'];
-            header('Location: admin.php');
+            header('Location: admin');
             exit;
         } else {
             $loginError = 'Incorrect username or password.';
@@ -49,7 +49,7 @@ if (!is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['f
 }
 
 $activeTab = $_GET['tab'] ?? 'overview';
-$validTabs = ['overview', 'profile', 'publications', 'experiences', 'educations', 'certificates', 'skills', 'projects', 'mini_projects', 'messages', 'security'];
+$validTabs = ['overview', 'profile', 'publications', 'experiences', 'educations', 'certificates', 'skills', 'projects', 'mini_projects', 'blog', 'messages', 'security'];
 if (!in_array($activeTab, $validTabs, true)) {
     $activeTab = 'overview';
 }
@@ -61,6 +61,8 @@ if (is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!in_array($returnTab, $validTabs, true)) {
         $returnTab = 'overview';
     }
+
+    $redirectExtra = '';
 
     try {
         if (!verify_csrf($_POST['csrf_token'] ?? '')) {
@@ -434,6 +436,69 @@ if (is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['flash_success'] = 'Mini project removed.';
                 break;
 
+            case 'save_post':
+                $id = (int) ($_POST['id'] ?? 0);
+                $title = trim((string) ($_POST['title'] ?? ''));
+                if ($title === '') {
+                    throw new RuntimeException('Article title is required.');
+                }
+                $status = ($_POST['status'] ?? 'draft') === 'published' ? 'published' : 'draft';
+                $publishedAt = trim((string) ($_POST['published_at'] ?? ''));
+                if ($publishedAt !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $publishedAt)) {
+                    throw new RuntimeException('Publish date must be a valid date.');
+                }
+                if ($status === 'published' && $publishedAt === '') {
+                    $publishedAt = date('Y-m-d');
+                }
+                $slugInput = trim((string) ($_POST['slug'] ?? ''));
+                $slug = unique_post_slug($pdo, slugify($slugInput !== '' ? $slugInput : $title), $id);
+
+                $existingCover = '';
+                if ($id > 0) {
+                    $stmtOld = $pdo->prepare("SELECT cover_image FROM posts WHERE id = :id");
+                    $stmtOld->execute([':id' => $id]);
+                    $existingCover = (string) ($stmtOld->fetchColumn() ?: '');
+                }
+                $uploadedCover = handle_image_upload('cover_image', 'blog', false);
+                $cover = $uploadedCover ?? (!empty($_POST['remove_cover']) ? '' : $existingCover);
+
+                $params = [
+                    ':title' => $title,
+                    ':slug' => $slug,
+                    ':excerpt' => trim((string) ($_POST['excerpt'] ?? '')),
+                    ':content' => rtrim((string) ($_POST['content'] ?? '')),
+                    ':cover_image' => $cover,
+                    ':tags' => implode(', ', array_values(array_filter(array_map('trim', explode(',', (string) ($_POST['tags'] ?? '')))))),
+                    ':status' => $status,
+                    ':published_at' => $publishedAt,
+                ];
+
+                if ($id > 0) {
+                    $params[':id'] = $id;
+                    $pdo->prepare("
+                        UPDATE posts SET
+                            title = :title, slug = :slug, excerpt = :excerpt, content = :content,
+                            cover_image = :cover_image, tags = :tags, status = :status, published_at = :published_at,
+                            updated_at = datetime('now', 'localtime')
+                        WHERE id = :id
+                    ")->execute($params);
+                } else {
+                    $pdo->prepare("
+                        INSERT INTO posts (title, slug, excerpt, content, cover_image, tags, status, published_at)
+                        VALUES (:title, :slug, :excerpt, :content, :cover_image, :tags, :status, :published_at)
+                    ")->execute($params);
+                    $id = (int) $pdo->lastInsertId();
+                }
+                $_SESSION['flash_success'] = $status === 'published' ? 'Article saved and published.' : 'Draft saved.';
+                $redirectExtra = '&edit=' . $id;
+                break;
+
+            case 'delete_post':
+                $id = (int) ($_POST['id'] ?? 0);
+                $pdo->prepare("DELETE FROM posts WHERE id = :id")->execute([':id' => $id]);
+                $_SESSION['flash_success'] = 'Article deleted.';
+                break;
+
             case 'mark_message_read':
                 $id = (int) ($_POST['id'] ?? 0);
                 $pdo->prepare("UPDATE messages SET is_read = 1 WHERE id = :id")->execute([':id' => $id]);
@@ -507,7 +572,7 @@ if (is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $_SESSION['flash_error'] = $e->getMessage();
     }
 
-    header('Location: admin.php?tab=' . urlencode($returnTab));
+    header('Location: admin?tab=' . urlencode($returnTab) . $redirectExtra);
     exit;
 }
 
@@ -521,6 +586,13 @@ $certificates = is_admin_logged_in() ? $pdo->query("SELECT * FROM certificates O
 $skills = is_admin_logged_in() ? $pdo->query("SELECT * FROM skills ORDER BY sort_order ASC, id ASC")->fetchAll() : [];
 $projects = is_admin_logged_in() ? $pdo->query("SELECT * FROM projects ORDER BY sort_order ASC, year DESC, id DESC")->fetchAll() : [];
 $miniProjects = is_admin_logged_in() ? $pdo->query("SELECT * FROM mini_projects ORDER BY sort_order ASC, year DESC, id DESC")->fetchAll() : [];
+$posts = is_admin_logged_in() ? $pdo->query("SELECT * FROM posts ORDER BY CASE status WHEN 'draft' THEN 0 ELSE 1 END, published_at DESC, id DESC")->fetchAll() : [];
+$editPost = null;
+if (is_admin_logged_in() && $activeTab === 'blog' && isset($_GET['edit'])) {
+    $stmtEdit = $pdo->prepare("SELECT * FROM posts WHERE id = :id");
+    $stmtEdit->execute([':id' => (int) $_GET['edit']]);
+    $editPost = $stmtEdit->fetch() ?: null;
+}
 $messages = is_admin_logged_in() ? $pdo->query("SELECT * FROM messages ORDER BY is_read ASC, id DESC")->fetchAll() : [];
 $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) $m['is_read'] === 0));
 ?>
@@ -563,7 +635,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
         <main class="login-screen">
             <div class="login-card glass-card">
                 <div class="login-card-top">
-                    <a href="index.php" class="back-link">&larr; Back to Portfolio</a>
+                    <a href="./" class="back-link">&larr; Back to Portfolio</a>
                     <button type="button" class="icon-glass-btn" id="themeToggle" title="Toggle Theme">
                         <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
                         <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
@@ -582,7 +654,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                     <div class="form-alert is-error"><?= e($loginError) ?></div>
                 <?php endif; ?>
 
-                <form method="POST" action="admin.php" class="login-form">
+                <form method="POST" action="admin" class="login-form">
                     <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                     <input type="hidden" name="form_type" value="login">
 
@@ -617,41 +689,45 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                 </div>
 
                 <nav class="sidebar-nav">
-                    <a href="admin.php?tab=overview" class="sidebar-link <?= $activeTab === 'overview' ? 'active' : '' ?>">
+                    <a href="admin?tab=overview" class="sidebar-link <?= $activeTab === 'overview' ? 'active' : '' ?>">
                         <span>Overview</span>
                     </a>
-                    <a href="admin.php?tab=profile" class="sidebar-link <?= $activeTab === 'profile' ? 'active' : '' ?>">
+                    <a href="admin?tab=profile" class="sidebar-link <?= $activeTab === 'profile' ? 'active' : '' ?>">
                         <span>Profile &amp; Bio</span>
                     </a>
-                    <a href="admin.php?tab=publications" class="sidebar-link <?= $activeTab === 'publications' ? 'active' : '' ?>">
+                    <a href="admin?tab=publications" class="sidebar-link <?= $activeTab === 'publications' ? 'active' : '' ?>">
                         <span>Publications</span>
                         <span class="nav-count"><?= count($publications) ?></span>
                     </a>
-                    <a href="admin.php?tab=experiences" class="sidebar-link <?= $activeTab === 'experiences' ? 'active' : '' ?>">
+                    <a href="admin?tab=experiences" class="sidebar-link <?= $activeTab === 'experiences' ? 'active' : '' ?>">
                         <span>Experience</span>
                         <span class="nav-count"><?= count($experiences) ?></span>
                     </a>
-                    <a href="admin.php?tab=educations" class="sidebar-link <?= $activeTab === 'educations' ? 'active' : '' ?>">
+                    <a href="admin?tab=educations" class="sidebar-link <?= $activeTab === 'educations' ? 'active' : '' ?>">
                         <span>Education</span>
                         <span class="nav-count"><?= count($educations) ?></span>
                     </a>
-                    <a href="admin.php?tab=certificates" class="sidebar-link <?= $activeTab === 'certificates' ? 'active' : '' ?>">
+                    <a href="admin?tab=certificates" class="sidebar-link <?= $activeTab === 'certificates' ? 'active' : '' ?>">
                         <span>Certificates</span>
                         <span class="nav-count"><?= count($certificates) ?></span>
                     </a>
-                    <a href="admin.php?tab=skills" class="sidebar-link <?= $activeTab === 'skills' ? 'active' : '' ?>">
+                    <a href="admin?tab=skills" class="sidebar-link <?= $activeTab === 'skills' ? 'active' : '' ?>">
                         <span>Skills &amp; Tools</span>
                         <span class="nav-count"><?= count($skills) ?></span>
                     </a>
-                    <a href="admin.php?tab=projects" class="sidebar-link <?= $activeTab === 'projects' ? 'active' : '' ?>">
+                    <a href="admin?tab=projects" class="sidebar-link <?= $activeTab === 'projects' ? 'active' : '' ?>">
                         <span>Projects</span>
                         <span class="nav-count"><?= count($projects) ?></span>
                     </a>
-                    <a href="admin.php?tab=mini_projects" class="sidebar-link <?= $activeTab === 'mini_projects' ? 'active' : '' ?>">
+                    <a href="admin?tab=mini_projects" class="sidebar-link <?= $activeTab === 'mini_projects' ? 'active' : '' ?>">
                         <span>Mini Projects</span>
                         <span class="nav-count"><?= count($miniProjects) ?></span>
                     </a>
-                    <a href="admin.php?tab=messages" class="sidebar-link <?= $activeTab === 'messages' ? 'active' : '' ?>">
+                    <a href="admin?tab=blog" class="sidebar-link <?= $activeTab === 'blog' ? 'active' : '' ?>">
+                        <span>Blog</span>
+                        <span class="nav-count"><?= count($posts) ?></span>
+                    </a>
+                    <a href="admin?tab=messages" class="sidebar-link <?= $activeTab === 'messages' ? 'active' : '' ?>">
                         <span>Inbox</span>
                         <?php if ($unreadCount > 0): ?>
                             <span class="nav-count is-unread"><?= $unreadCount ?></span>
@@ -659,14 +735,14 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                             <span class="nav-count"><?= count($messages) ?></span>
                         <?php endif; ?>
                     </a>
-                    <a href="admin.php?tab=security" class="sidebar-link <?= $activeTab === 'security' ? 'active' : '' ?>">
+                    <a href="admin?tab=security" class="sidebar-link <?= $activeTab === 'security' ? 'active' : '' ?>">
                         <span>Account Security</span>
                     </a>
                 </nav>
 
                 <div class="sidebar-footer">
-                    <a href="index.php" target="_blank" class="btn btn-glass btn-sm btn-full">Open Website ↗</a>
-                    <a href="admin.php?action=logout" class="btn btn-ghost btn-sm btn-full">Sign Out</a>
+                    <a href="./" target="_blank" class="btn btn-glass btn-sm btn-full">Open Website ↗</a>
+                    <a href="admin?action=logout" class="btn btn-ghost btn-sm btn-full">Sign Out</a>
                 </div>
             </aside>
 
@@ -689,6 +765,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                         'skills' => 'Skills & Applications',
                                         'projects' => 'Projects',
                                         'mini_projects' => 'Mini Projects (College Apps)',
+                                        'blog' => 'Blog Articles',
                                         'messages' => 'Contact Inbox',
                                         'security' => 'Account Security',
                                     ];
@@ -704,7 +781,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                             <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
                             <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
                         </button>
-                        <a href="index.php" class="btn btn-primary btn-sm">View Site</a>
+                        <a href="./" class="btn btn-primary btn-sm">View Site</a>
                     </div>
                 </header>
 
@@ -717,22 +794,22 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
 
                 <?php if ($activeTab === 'overview'): ?>
                     <section class="stats-grid">
-                        <a href="admin.php?tab=publications" class="stat-card glass-card">
+                        <a href="admin?tab=publications" class="stat-card glass-card">
                             <span class="stat-label">Publications</span>
                             <strong class="stat-num"><?= count($publications) ?></strong>
                             <small>Manage papers &rarr;</small>
                         </a>
-                        <a href="admin.php?tab=projects" class="stat-card glass-card">
+                        <a href="admin?tab=projects" class="stat-card glass-card">
                             <span class="stat-label">Projects</span>
                             <strong class="stat-num"><?= count($projects) ?></strong>
                             <small>Web, packaging &amp; video &rarr;</small>
                         </a>
-                        <a href="admin.php?tab=experiences" class="stat-card glass-card">
+                        <a href="admin?tab=experiences" class="stat-card glass-card">
                             <span class="stat-label">Work Experience</span>
                             <strong class="stat-num"><?= count($experiences) ?></strong>
                             <small>Edit job history &rarr;</small>
                         </a>
-                        <a href="admin.php?tab=certificates" class="stat-card glass-card">
+                        <a href="admin?tab=certificates" class="stat-card glass-card">
                             <span class="stat-label">Certificates</span>
                             <strong class="stat-num"><?= count($certificates) ?></strong>
                             <small>Courses &amp; credentials &rarr;</small>
@@ -743,18 +820,18 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                         <h3>Quick Add</h3>
                         <p class="panel-desc">Jump straight to any section to add a new record.</p>
                         <div class="quick-actions-row">
-                            <a href="admin.php?tab=publications#formCard" class="btn btn-primary btn-sm">+ Add Publication</a>
-                            <a href="admin.php?tab=projects#formCard" class="btn btn-glass btn-sm">+ Add Project</a>
-                            <a href="admin.php?tab=certificates#formCard" class="btn btn-glass btn-sm">+ Add Certificate</a>
-                            <a href="admin.php?tab=experiences#formCard" class="btn btn-glass btn-sm">+ Add Experience</a>
-                            <a href="admin.php?tab=educations#formCard" class="btn btn-glass btn-sm">+ Add Education</a>
+                            <a href="admin?tab=publications#formCard" class="btn btn-primary btn-sm">+ Add Publication</a>
+                            <a href="admin?tab=projects#formCard" class="btn btn-glass btn-sm">+ Add Project</a>
+                            <a href="admin?tab=certificates#formCard" class="btn btn-glass btn-sm">+ Add Certificate</a>
+                            <a href="admin?tab=experiences#formCard" class="btn btn-glass btn-sm">+ Add Experience</a>
+                            <a href="admin?tab=educations#formCard" class="btn btn-glass btn-sm">+ Add Education</a>
                         </div>
                     </div>
 
                     <div class="admin-panel glass-card">
                         <div class="panel-header-flex">
                             <h3>Recent Messages</h3>
-                            <a href="admin.php?tab=messages" class="text-link">See all (<?= count($messages) ?>)</a>
+                            <a href="admin?tab=messages" class="text-link">See all (<?= count($messages) ?>)</a>
                         </div>
                         <?php if (empty($messages)): ?>
                             <p class="empty-state">No messages yet.</p>
@@ -779,7 +856,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                         <h3>Edit Profile &amp; Academic Links</h3>
                         <p class="panel-desc">Updates appear across the Home, About, Research, and Contact pages.</p>
 
-                        <form method="POST" action="admin.php?tab=profile" enctype="multipart/form-data">
+                        <form method="POST" action="admin?tab=profile" enctype="multipart/form-data">
                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                             <input type="hidden" name="form_type" value="update_profile">
                             <input type="hidden" name="return_tab" value="profile">
@@ -906,7 +983,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                             <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('pubForm', 'Add Publication')">Cancel Edit</button>
                         </div>
 
-                        <form method="POST" action="admin.php?tab=publications" enctype="multipart/form-data" id="pubForm">
+                        <form method="POST" action="admin?tab=publications" enctype="multipart/form-data" id="pubForm">
                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                             <input type="hidden" name="form_type" value="save_publication">
                             <input type="hidden" name="return_tab" value="publications">
@@ -985,7 +1062,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                             data-edit-form="pubForm"
                                             data-edit-title="Edit Publication"
                                             data-payload='<?= e(json_encode($pub, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
-                                        <form method="POST" action="admin.php?tab=publications" onsubmit="return confirm('Delete this publication?');">
+                                        <form method="POST" action="admin?tab=publications" onsubmit="return confirm('Delete this publication?');">
                                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                             <input type="hidden" name="form_type" value="delete_publication">
                                             <input type="hidden" name="return_tab" value="publications">
@@ -1005,7 +1082,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                             <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('expForm', 'Add Work Experience')">Cancel Edit</button>
                         </div>
 
-                        <form method="POST" action="admin.php?tab=experiences" id="expForm">
+                        <form method="POST" action="admin?tab=experiences" id="expForm">
                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                             <input type="hidden" name="form_type" value="save_experience">
                             <input type="hidden" name="return_tab" value="experiences">
@@ -1073,7 +1150,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                             data-edit-form="expForm"
                                             data-edit-title="Edit Work Experience"
                                             data-payload='<?= e(json_encode($exp, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
-                                        <form method="POST" action="admin.php?tab=experiences" onsubmit="return confirm('Delete this experience entry?');">
+                                        <form method="POST" action="admin?tab=experiences" onsubmit="return confirm('Delete this experience entry?');">
                                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                             <input type="hidden" name="form_type" value="delete_experience">
                                             <input type="hidden" name="return_tab" value="experiences">
@@ -1093,7 +1170,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                             <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('eduForm', 'Add Education')">Cancel Edit</button>
                         </div>
 
-                        <form method="POST" action="admin.php?tab=educations" id="eduForm">
+                        <form method="POST" action="admin?tab=educations" id="eduForm">
                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                             <input type="hidden" name="form_type" value="save_education">
                             <input type="hidden" name="return_tab" value="educations">
@@ -1161,7 +1238,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                             data-edit-form="eduForm"
                                             data-edit-title="Edit Education"
                                             data-payload='<?= e(json_encode($edu, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
-                                        <form method="POST" action="admin.php?tab=educations" onsubmit="return confirm('Delete this education entry?');">
+                                        <form method="POST" action="admin?tab=educations" onsubmit="return confirm('Delete this education entry?');">
                                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                             <input type="hidden" name="form_type" value="delete_education">
                                             <input type="hidden" name="return_tab" value="educations">
@@ -1181,7 +1258,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                             <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('certForm', 'Add Certificate')">Cancel Edit</button>
                         </div>
 
-                        <form method="POST" action="admin.php?tab=certificates" enctype="multipart/form-data" id="certForm">
+                        <form method="POST" action="admin?tab=certificates" enctype="multipart/form-data" id="certForm">
                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                             <input type="hidden" name="form_type" value="save_certificate">
                             <input type="hidden" name="return_tab" value="certificates">
@@ -1251,7 +1328,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                             data-edit-form="certForm"
                                             data-edit-title="Edit Certificate"
                                             data-payload='<?= e(json_encode($cert, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
-                                        <form method="POST" action="admin.php?tab=certificates" onsubmit="return confirm('Delete this certificate?');">
+                                        <form method="POST" action="admin?tab=certificates" onsubmit="return confirm('Delete this certificate?');">
                                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                             <input type="hidden" name="form_type" value="delete_certificate">
                                             <input type="hidden" name="return_tab" value="certificates">
@@ -1271,7 +1348,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                             <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('skillForm', 'Add Skill / Application')">Cancel Edit</button>
                         </div>
 
-                        <form method="POST" action="admin.php?tab=skills" id="skillForm">
+                        <form method="POST" action="admin?tab=skills" id="skillForm">
                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                             <input type="hidden" name="form_type" value="save_skill">
                             <input type="hidden" name="return_tab" value="skills">
@@ -1322,7 +1399,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                             data-edit-form="skillForm"
                                             data-edit-title="Edit Skill / Application"
                                             data-payload='<?= e(json_encode($skill, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
-                                        <form method="POST" action="admin.php?tab=skills" onsubmit="return confirm('Delete this skill?');">
+                                        <form method="POST" action="admin?tab=skills" onsubmit="return confirm('Delete this skill?');">
                                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                             <input type="hidden" name="form_type" value="delete_skill">
                                             <input type="hidden" name="return_tab" value="skills">
@@ -1342,7 +1419,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                             <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('projForm', 'Add Project')">Cancel Edit</button>
                         </div>
 
-                        <form method="POST" action="admin.php?tab=projects" enctype="multipart/form-data" id="projForm">
+                        <form method="POST" action="admin?tab=projects" enctype="multipart/form-data" id="projForm">
                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                             <input type="hidden" name="form_type" value="save_project">
                             <input type="hidden" name="return_tab" value="projects">
@@ -1449,7 +1526,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                             data-edit-form="projForm"
                                             data-edit-title="Edit Project"
                                             data-payload='<?= e(json_encode($proj, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
-                                        <form method="POST" action="admin.php?tab=projects" onsubmit="return confirm('Delete this project?');">
+                                        <form method="POST" action="admin?tab=projects" onsubmit="return confirm('Delete this project?');">
                                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                             <input type="hidden" name="form_type" value="delete_project">
                                             <input type="hidden" name="return_tab" value="projects">
@@ -1469,7 +1546,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                             <button type="button" class="btn btn-ghost btn-sm" id="resetFormBtn" hidden onclick="resetCrudForm('miniForm', 'Add Mini Project')">Cancel Edit</button>
                         </div>
 
-                        <form method="POST" action="admin.php?tab=mini_projects" enctype="multipart/form-data" id="miniForm">
+                        <form method="POST" action="admin?tab=mini_projects" enctype="multipart/form-data" id="miniForm">
                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                             <input type="hidden" name="form_type" value="save_mini_project">
                             <input type="hidden" name="return_tab" value="mini_projects">
@@ -1563,11 +1640,128 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                             data-edit-form="miniForm"
                                             data-edit-title="Edit Mini Project"
                                             data-payload='<?= e(json_encode($mp, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>Edit</button>
-                                        <form method="POST" action="admin.php?tab=mini_projects" onsubmit="return confirm('Delete this mini project?');">
+                                        <form method="POST" action="admin?tab=mini_projects" onsubmit="return confirm('Delete this mini project?');">
                                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                             <input type="hidden" name="form_type" value="delete_mini_project">
                                             <input type="hidden" name="return_tab" value="mini_projects">
                                             <input type="hidden" name="id" value="<?= (int) $mp['id'] ?>">
+                                            <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+
+                <?php elseif ($activeTab === 'blog'): ?>
+                    <?php $ep = $editPost ?? []; ?>
+                    <div class="admin-panel glass-card" id="formCard">
+                        <div class="panel-header-flex">
+                            <h3><?= $editPost ? 'Edit Article' : 'Write New Article' ?></h3>
+                            <div class="item-actions">
+                                <?php if ($editPost): ?>
+                                    <a href="blog?slug=<?= e(rawurlencode($ep['slug'])) ?>" target="_blank" class="btn btn-glass btn-sm"><?= $ep['status'] === 'published' ? 'View Live ↗' : 'Preview Draft ↗' ?></a>
+                                    <a href="admin?tab=blog" class="btn btn-ghost btn-sm">New Article</a>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+
+                        <form method="POST" action="admin?tab=blog" enctype="multipart/form-data" id="postForm">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="form_type" value="save_post">
+                            <input type="hidden" name="return_tab" value="blog">
+                            <input type="hidden" name="id" value="<?= (int) ($ep['id'] ?? 0) ?>">
+
+                            <div class="form-group">
+                                <label>Title *</label>
+                                <input type="text" name="title" value="<?= e($ep['title'] ?? '') ?>" placeholder="e.g. Belajar K-Means dari Nol" required>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Short Summary (shown in the article list)</label>
+                                <textarea name="excerpt" rows="2" placeholder="One or two sentences about what the article covers..."><?= e($ep['excerpt'] ?? '') ?></textarea>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Article Content (Markdown)</label>
+                                <textarea name="content" rows="22" class="post-content-editor" placeholder="Write here. Leave a blank line between paragraphs.&#10;&#10;# Section heading&#10;**bold**, *italic*, [link](https://...), `code`&#10;- list item&#10;> quote"><?= e($ep['content'] ?? '') ?></textarea>
+                                <small class="form-hint">Formatting: <code># Heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>[text](https://url)</code>, <code>![alt](https://image-url)</code>, <code>- list</code>, <code>1. list</code>, <code>&gt; quote</code>, <code>`code`</code>, <code>```</code> for code blocks, <code>---</code> for a divider.</small>
+                            </div>
+
+                            <div class="form-row-3">
+                                <div class="form-group">
+                                    <label>Status</label>
+                                    <select name="status">
+                                        <option value="draft" <?= ($ep['status'] ?? 'draft') === 'draft' ? 'selected' : '' ?>>Draft (hidden)</option>
+                                        <option value="published" <?= ($ep['status'] ?? '') === 'published' ? 'selected' : '' ?>>Published</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label>Publish Date</label>
+                                    <input type="date" name="published_at" value="<?= e($ep['published_at'] ?? '') ?>">
+                                </div>
+                                <div class="form-group">
+                                    <label>Tags (comma separated)</label>
+                                    <input type="text" name="tags" value="<?= e($ep['tags'] ?? '') ?>" placeholder="Machine Learning, Kuliah">
+                                </div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>URL Slug (optional)</label>
+                                    <input type="text" name="slug" value="<?= e($ep['slug'] ?? '') ?>" placeholder="made from the title if left empty">
+                                </div>
+                                <div class="form-group">
+                                    <label>Cover Image (optional)</label>
+                                    <input type="file" name="cover_image" accept="image/*">
+                                    <?php if (!empty($ep['cover_image'])): ?>
+                                        <label class="checkbox-inline">
+                                            <input type="checkbox" name="remove_cover" value="1">
+                                            <span>Remove current cover (<?= e(basename($ep['cover_image'])) ?>)</span>
+                                        </label>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+
+                            <div>
+                                <button type="submit" class="btn btn-primary"><?= $editPost ? 'Save Changes' : 'Save Article' ?></button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="admin-panel glass-card">
+                        <h3>All Articles (<?= count($posts) ?>)</h3>
+                        <?php if (empty($posts)): ?>
+                            <p class="empty-state">No articles yet. Write your first one above and save it as a draft.</p>
+                        <?php endif; ?>
+                        <div class="admin-list">
+                            <?php foreach ($posts as $bp): ?>
+                                <div class="admin-list-item">
+                                    <div class="item-main">
+                                        <div class="item-badges">
+                                            <?php if ($bp['status'] === 'published'): ?>
+                                                <span class="active-pill">Published</span>
+                                            <?php else: ?>
+                                                <span class="item-pill">Draft</span>
+                                            <?php endif; ?>
+                                            <?php if ($bp['published_at'] !== ''): ?>
+                                                <span class="mono-inline"><?= e(format_post_date($bp['published_at'])) ?></span>
+                                            <?php endif; ?>
+                                            <span class="mono-inline"><?= reading_minutes($bp['content']) ?> min read</span>
+                                        </div>
+                                        <strong><?= e($bp['title']) ?></strong>
+                                        <?php if ($bp['excerpt'] !== ''): ?>
+                                            <p><?= e($bp['excerpt']) ?></p>
+                                        <?php endif; ?>
+                                    </div>
+                                    <div class="item-actions">
+                                        <a href="blog?slug=<?= e(rawurlencode($bp['slug'])) ?>" target="_blank" class="btn btn-ghost btn-sm">View</a>
+                                        <a href="admin?tab=blog&amp;edit=<?= (int) $bp['id'] ?>" class="btn btn-glass btn-sm">Edit</a>
+                                        <form method="POST" action="admin?tab=blog" onsubmit="return confirm('Delete this article? This cannot be undone.');">
+                                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                            <input type="hidden" name="form_type" value="delete_post">
+                                            <input type="hidden" name="return_tab" value="blog">
+                                            <input type="hidden" name="id" value="<?= (int) $bp['id'] ?>">
                                             <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
                                         </form>
                                     </div>
@@ -1602,7 +1796,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                         <div class="item-actions">
                                             <a href="mailto:<?= e($msg['sender_email']) ?>?subject=Re:%20<?= rawurlencode($msg['subject'] ?: $msg['purpose']) ?>" class="btn btn-primary btn-sm">Reply</a>
                                             <?php if ((int) $msg['is_read'] === 0): ?>
-                                                <form method="POST" action="admin.php?tab=messages">
+                                                <form method="POST" action="admin?tab=messages">
                                                     <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                                     <input type="hidden" name="form_type" value="mark_message_read">
                                                     <input type="hidden" name="return_tab" value="messages">
@@ -1610,7 +1804,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                                     <button type="submit" class="btn btn-glass btn-sm">Mark Read</button>
                                                 </form>
                                             <?php endif; ?>
-                                            <form method="POST" action="admin.php?tab=messages" onsubmit="return confirm('Delete this message?');">
+                                            <form method="POST" action="admin?tab=messages" onsubmit="return confirm('Delete this message?');">
                                                 <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                                 <input type="hidden" name="form_type" value="delete_message">
                                                 <input type="hidden" name="return_tab" value="messages">
@@ -1629,7 +1823,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                         <h3>Update Admin Username &amp; Password</h3>
                         <p class="panel-desc">Change the default login credentials to keep your dashboard secure.</p>
 
-                        <form method="POST" action="admin.php?tab=security">
+                        <form method="POST" action="admin?tab=security">
                             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                             <input type="hidden" name="form_type" value="update_credentials">
                             <input type="hidden" name="return_tab" value="security">

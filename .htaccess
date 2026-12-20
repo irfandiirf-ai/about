@@ -1,4 +1,5 @@
-Options -Indexes
+Options -Indexes -MultiViews
+DirectoryIndex index.php
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
@@ -6,12 +7,23 @@ Options -Indexes
     # Block direct access to internal folders
     RewriteRule ^(storage|config|includes)/ - [F,L]
 
-    # Clean multi-page routes (optional extensionless URLs)
-    RewriteRule ^about/?$ about.php [L,QSA]
-    RewriteRule ^research/?$ research.php [L,QSA]
-    RewriteRule ^projects/?$ projects.php [L,QSA]
-    RewriteRule ^contact/?$ contact.php [L,QSA]
-    RewriteRule ^admin/?$ admin.php [L,QSA]
+    # Old links: /index.php -> /  (GET only, so form posts are never lost)
+    RewriteCond %{THE_REQUEST} ^GET\s/+(.*/)?index\.php[?\s] [NC]
+    RewriteRule ^(.*/)?index\.php$ /%1 [R=301,L,NE]
+
+    # Old links: /projects.php -> /projects  (pages in the site root only; api/ untouched)
+    RewriteCond %{THE_REQUEST} ^GET\s/+([^/?\s]+)\.php[?\s] [NC]
+    RewriteRule ^([^/]+)\.php$ /%1 [R=301,L,NE]
+
+    # Trailing slash: /projects/ -> /projects (keeps relative asset paths working)
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteCond %{DOCUMENT_ROOT}/$1.php -f
+    RewriteRule ^([^/]+)/$ /$1 [R=301,L]
+
+    # Clean URLs: /projects -> projects.php
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteCond %{REQUEST_FILENAME}.php -f
+    RewriteRule ^([^/]+)$ $1.php [L,QSA]
 </IfModule>
 
 <FilesMatch "\.(sqlite|sqlite3|db|log)$">
