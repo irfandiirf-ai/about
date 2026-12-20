@@ -1049,6 +1049,12 @@ function md_inline(string $text): string
         return "\x1A" . (count($codes) - 1) . "\x1A";
     }, $text);
 
+    // Backslash escapes: \* \_ \# \[ ... are shown as the plain character
+    $text = (string) preg_replace_callback('/\\\\(&gt;|&lt;|&amp;|&quot;|&#039;|[\\\\`*_~=+\[\]()#|!.:-])/', static function (array $m) use (&$codes): string {
+        $codes[] = $m[1];
+        return "\x1A" . (count($codes) - 1) . "\x1A";
+    }, $text);
+
     $text = (string) preg_replace_callback('/!\[([^\]]*)\]\(([^)\s]+)\)/', static function (array $m): string {
         $url = md_safe_url($m[2]);
         if ($url === null) {
@@ -1067,7 +1073,7 @@ function md_inline(string $text): string
     }, $text);
 
     $text = (string) preg_replace('/\*\*(?!\s)(.+?)(?<!\s)\*\*/s', '<strong>$1</strong>', $text);
-    $text = (string) preg_replace('/(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])/s', '<em>$1</em>', $text);
+    $text = (string) preg_replace('/(?<!\*)\*(?![\s*])(.+?)(?<![\s*])\*(?!\*)/s', '<em>$1</em>', $text);
     $text = (string) preg_replace('/(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])/s', '<em>$1</em>', $text);
     $text = (string) preg_replace('/~~(?!\s)(.+?)(?<!\s)~~/s', '<del>$1</del>', $text);
     $text = (string) preg_replace('/==(?!\s)(.+?)(?<!\s)==/s', '<mark>$1</mark>', $text);
@@ -1096,8 +1102,8 @@ function md_youtube_id(string $line): ?string
 function md_table_cells(string $row): array
 {
     $row = trim($row);
-    $row = (string) preg_replace('/^\||\|$/', '', $row);
-    return array_map('trim', explode('|', $row));
+    $row = (string) preg_replace('/^\||(?<!\\\\)\|$/', '', $row);
+    return array_map('trim', preg_split('/(?<!\\\\)\|/', $row) ?: []);
 }
 
 /**

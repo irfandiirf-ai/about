@@ -1728,14 +1728,15 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                         'table' => '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
                                         'codeblock' => '<path d="m10 9-3 3 3 3"/><path d="m14 15 3-3-3-3"/><rect x="3" y="3" width="18" height="18" rx="2"/>',
                                         'hr' => '<path d="M5 12h14"/>',
+                                        'clear' => '<path d="M4 7V4h16v3"/><path d="M5 20h6"/><path d="M13 4 8 20"/><path d="m15 15 5 5"/><path d="m20 15-5 5"/>',
                                         'fullscreen' => '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
                                     ];
                                     $mdGroups = [
-                                        [['undo', 'Undo (Ctrl+Z)'], ['redo', 'Redo (Ctrl+Y)']],
+                                        [['undo', 'Undo (Ctrl+Z)'], ['redo', 'Redo (Ctrl+Y)'], ['clear', 'Clear formatting']],
                                         'headings',
                                         [['bold', 'Bold (Ctrl+B)'], ['italic', 'Italic (Ctrl+I)'], ['underline', 'Underline (Ctrl+U)'], ['strike', 'Strikethrough (Ctrl+Shift+X)'], ['highlight', 'Highlight (Ctrl+Shift+H)'], ['code', 'Inline code (Ctrl+E)']],
                                         [['ul', 'Bullet list'], ['ol', 'Numbered list'], ['task', 'Checklist'], ['quote', 'Quote'], ['center', 'Center text']],
-                                        [['link', 'Link (Ctrl+K)'], ['image', 'Upload image (or paste / drop one into the editor)'], ['youtube', 'YouTube video'], ['table', 'Table'], ['codeblock', 'Code block'], ['hr', 'Divider line']],
+                                        [['link', 'Link (Ctrl+K)'], ['image', 'Insert image (you can also paste or drop one)'], ['youtube', 'YouTube video'], ['table', 'Table'], ['codeblock', 'Code block'], ['hr', 'Divider line']],
                                     ];
                                     $mdIcon = static fn(string $k): string => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $mdIcons[$k] . '</svg>';
                                 ?>
@@ -1759,21 +1760,20 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                         <?php endforeach; ?>
                                         <div class="md-group md-group-end">
                                             <div class="md-modes" role="tablist" aria-label="Editor view">
-                                                <button type="button" class="md-mode is-active" data-md-mode="write" role="tab" aria-selected="true">Write</button>
-                                                <button type="button" class="md-mode" data-md-mode="split" role="tab" aria-selected="false">Split</button>
-                                                <button type="button" class="md-mode" data-md-mode="preview" role="tab" aria-selected="false">Preview</button>
+                                                <button type="button" class="md-mode is-active" data-md-mode="visual" role="tab" aria-selected="true" title="Write with the formatting shown, like a word processor">Visual</button>
+                                                <button type="button" class="md-mode" data-md-mode="source" role="tab" aria-selected="false" title="Edit the Markdown source">Markdown</button>
                                             </div>
                                             <button type="button" class="md-btn" data-md="fullscreen" title="Full screen (Esc to exit)" aria-label="Full screen"><?= $mdIcon('fullscreen') ?></button>
                                         </div>
                                     </div>
                                     <div class="md-panes">
-                                        <textarea id="postContent" name="content" rows="22" class="post-content-editor" spellcheck="true" placeholder="Start writing your article here. Select text and use the toolbar above to format it."><?= e($ep['content'] ?? '') ?></textarea>
-                                        <div class="md-preview blog-prose" id="mdPreview" hidden></div>
+                                        <div class="ed-surface blog-prose" id="wysiwyg" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Article content" spellcheck="true" data-placeholder="Start writing your article here. Select text and use the toolbar above to format it." hidden><?= render_markdown((string) ($ep['content'] ?? '')) ?></div>
+                                        <textarea id="postContent" name="content" rows="22" class="post-content-editor" spellcheck="true" placeholder="Write in Markdown: ## heading, **bold**, *italic*, - list ..."><?= e($ep['content'] ?? '') ?></textarea>
                                     </div>
                                     <div class="md-statusbar">
                                         <span id="mdStats">0 words</span>
                                         <span id="mdUploadStatus" class="md-upload-status" aria-live="polite"></span>
-                                        <button type="button" class="md-help-toggle" id="mdHelpToggle" aria-expanded="false">Formatting guide</button>
+                                        <button type="button" class="md-help-toggle" id="mdHelpToggle" aria-expanded="false" hidden>Markdown guide</button>
                                     </div>
                                     <div class="md-help" id="mdHelp" hidden>
                                         <table>
