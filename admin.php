@@ -62,6 +62,29 @@ if (is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $returnTab = 'overview';
     }
 
+    // Blog editor helpers (JSON, no redirect): live preview and inline image upload
+    if (in_array($formType, ['post_preview', 'post_image_upload'], true)) {
+        header('Content-Type: application/json; charset=UTF-8');
+        try {
+            if (!verify_csrf($_POST['csrf_token'] ?? '')) {
+                throw new RuntimeException('Security token expired. Reload the page and try again.');
+            }
+            if ($formType === 'post_preview') {
+                echo json_encode(['html' => render_markdown((string) ($_POST['content'] ?? ''))]);
+            } else {
+                $path = handle_image_upload('image', 'blogimg', false);
+                if ($path === null) {
+                    throw new RuntimeException('No image was received.');
+                }
+                echo json_encode(['url' => $path]);
+            }
+        } catch (Throwable $e) {
+            http_response_code(400);
+            echo json_encode(['error' => $e->getMessage()]);
+        }
+        exit;
+    }
+
     $redirectExtra = '';
 
     try {
@@ -1683,9 +1706,91 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                             </div>
 
                             <div class="form-group">
-                                <label>Article Content (Markdown)</label>
-                                <textarea name="content" rows="22" class="post-content-editor" placeholder="Write here. Leave a blank line between paragraphs.&#10;&#10;# Section heading&#10;**bold**, *italic*, [link](https://...), `code`&#10;- list item&#10;> quote"><?= e($ep['content'] ?? '') ?></textarea>
-                                <small class="form-hint">Formatting: <code># Heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>[text](https://url)</code>, <code>![alt](https://image-url)</code>, <code>- list</code>, <code>1. list</code>, <code>&gt; quote</code>, <code>`code`</code>, <code>```</code> for code blocks, <code>---</code> for a divider.</small>
+                                <label for="postContent">Article Content</label>
+                                <?php
+                                    $mdIcons = [
+                                        'undo' => '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+                                        'redo' => '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+                                        'bold' => '<path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"/>',
+                                        'italic' => '<line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/>',
+                                        'underline' => '<path d="M6 4v6a6 6 0 0 0 12 0V4"/><line x1="4" x2="20" y1="20" y2="20"/>',
+                                        'strike' => '<path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><line x1="4" x2="20" y1="12" y2="12"/>',
+                                        'highlight' => '<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
+                                        'code' => '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+                                        'ul' => '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
+                                        'ol' => '<path d="M10 12h11"/><path d="M10 18h11"/><path d="M10 6h11"/><path d="M4 10h2"/><path d="M4 6h1v4"/><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>',
+                                        'task' => '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
+                                        'quote' => '<path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/>',
+                                        'center' => '<path d="M17 12H7"/><path d="M19 18H5"/><path d="M21 6H3"/>',
+                                        'link' => '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+                                        'image' => '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+                                        'youtube' => '<path d="M2.5 17a24.12 24.12 0 0 1 0-10 2 2 0 0 1 1.4-1.4 49.56 49.56 0 0 1 16.2 0A2 2 0 0 1 21.5 7a24.12 24.12 0 0 1 0 10 2 2 0 0 1-1.4 1.4 49.55 49.55 0 0 1-16.2 0A2 2 0 0 1 2.5 17"/><path d="m10 15 5-3-5-3z"/>',
+                                        'table' => '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
+                                        'codeblock' => '<path d="m10 9-3 3 3 3"/><path d="m14 15 3-3-3-3"/><rect x="3" y="3" width="18" height="18" rx="2"/>',
+                                        'hr' => '<path d="M5 12h14"/>',
+                                        'fullscreen' => '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
+                                    ];
+                                    $mdGroups = [
+                                        [['undo', 'Undo (Ctrl+Z)'], ['redo', 'Redo (Ctrl+Y)']],
+                                        'headings',
+                                        [['bold', 'Bold (Ctrl+B)'], ['italic', 'Italic (Ctrl+I)'], ['underline', 'Underline (Ctrl+U)'], ['strike', 'Strikethrough (Ctrl+Shift+X)'], ['highlight', 'Highlight (Ctrl+Shift+H)'], ['code', 'Inline code (Ctrl+E)']],
+                                        [['ul', 'Bullet list'], ['ol', 'Numbered list'], ['task', 'Checklist'], ['quote', 'Quote'], ['center', 'Center text']],
+                                        [['link', 'Link (Ctrl+K)'], ['image', 'Upload image (or paste / drop one into the editor)'], ['youtube', 'YouTube video'], ['table', 'Table'], ['codeblock', 'Code block'], ['hr', 'Divider line']],
+                                    ];
+                                    $mdIcon = static fn(string $k): string => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $mdIcons[$k] . '</svg>';
+                                ?>
+                                <div class="md-editor" id="mdEditor" data-csrf="<?= e($csrfToken) ?>">
+                                    <div class="md-toolbar" role="toolbar" aria-label="Text formatting">
+                                        <?php foreach ($mdGroups as $group): ?>
+                                            <div class="md-group">
+                                                <?php if ($group === 'headings'): ?>
+                                                    <select class="md-style-select" data-md-style aria-label="Text style" title="Text style">
+                                                        <option value="p">Normal text</option>
+                                                        <option value="h2">Heading</option>
+                                                        <option value="h3">Subheading</option>
+                                                        <option value="h4">Small heading</option>
+                                                    </select>
+                                                <?php else: ?>
+                                                    <?php foreach ($group as [$action, $label]): ?>
+                                                        <button type="button" class="md-btn" data-md="<?= e($action) ?>" title="<?= e($label) ?>" aria-label="<?= e($label) ?>"><?= $mdIcon($action) ?></button>
+                                                    <?php endforeach; ?>
+                                                <?php endif; ?>
+                                            </div>
+                                        <?php endforeach; ?>
+                                        <div class="md-group md-group-end">
+                                            <div class="md-modes" role="tablist" aria-label="Editor view">
+                                                <button type="button" class="md-mode is-active" data-md-mode="write" role="tab" aria-selected="true">Write</button>
+                                                <button type="button" class="md-mode" data-md-mode="split" role="tab" aria-selected="false">Split</button>
+                                                <button type="button" class="md-mode" data-md-mode="preview" role="tab" aria-selected="false">Preview</button>
+                                            </div>
+                                            <button type="button" class="md-btn" data-md="fullscreen" title="Full screen (Esc to exit)" aria-label="Full screen"><?= $mdIcon('fullscreen') ?></button>
+                                        </div>
+                                    </div>
+                                    <div class="md-panes">
+                                        <textarea id="postContent" name="content" rows="22" class="post-content-editor" spellcheck="true" placeholder="Start writing your article here. Select text and use the toolbar above to format it."><?= e($ep['content'] ?? '') ?></textarea>
+                                        <div class="md-preview blog-prose" id="mdPreview" hidden></div>
+                                    </div>
+                                    <div class="md-statusbar">
+                                        <span id="mdStats">0 words</span>
+                                        <span id="mdUploadStatus" class="md-upload-status" aria-live="polite"></span>
+                                        <button type="button" class="md-help-toggle" id="mdHelpToggle" aria-expanded="false">Formatting guide</button>
+                                    </div>
+                                    <div class="md-help" id="mdHelp" hidden>
+                                        <table>
+                                            <tr><td><code>## Heading</code></td><td>Heading (<code>###</code> subheading, <code>####</code> small)</td></tr>
+                                            <tr><td><code>**bold**</code> <code>*italic*</code> <code>++underline++</code></td><td>Bold, italic, underline</td></tr>
+                                            <tr><td><code>~~strike~~</code> <code>==highlight==</code> <code>`code`</code></td><td>Strikethrough, highlight, inline code</td></tr>
+                                            <tr><td><code>- item</code> <code>1. item</code> <code>- [ ] task</code></td><td>Bullet, numbered and check lists (Enter continues the list)</td></tr>
+                                            <tr><td><code>&gt; quote</code> <code>-&gt; text &lt;-</code></td><td>Quote, centered text</td></tr>
+                                            <tr><td><code>[text](https://...)</code></td><td>Link</td></tr>
+                                            <tr><td><code>![caption](uploads/...)</code></td><td>Image; on its own line the text becomes a caption</td></tr>
+                                            <tr><td>YouTube link on its own line</td><td>Embedded video</td></tr>
+                                            <tr><td><code>| A | B |</code> + <code>|---|---|</code></td><td>Table</td></tr>
+                                            <tr><td><code>```</code> … <code>```</code> &nbsp; <code>---</code></td><td>Code block, divider line</td></tr>
+                                        </table>
+                                    </div>
+                                    <input type="file" id="mdImageInput" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+                                </div>
                             </div>
 
                             <div class="form-row-3">
@@ -1852,5 +1957,8 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
     <?php endif; ?>
 
     <script src="assets/js/admin.js"></script>
+    <?php if ($activeTab === 'blog' && is_admin_logged_in()): ?>
+    <script src="assets/js/md-editor.js"></script>
+    <?php endif; ?>
 </body>
 </html>
