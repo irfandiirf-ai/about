@@ -8,7 +8,7 @@ declare(strict_types=1);
  */
 
 $deckProjects = $deckProjects ?? [];
-$deckFallbackHref = $deckFallbackHref ?? 'projects.php';
+$deckFallbackHref = $deckFallbackHref ?? 'projects';
 $deckCount = count($deckProjects);
 
 if ($deckCount === 0) {

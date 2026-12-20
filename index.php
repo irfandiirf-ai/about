@@ -32,9 +32,9 @@ require __DIR__ . '/includes/header.php';
                 <p class="hero-bio-text"><?= e($profile['bio']) ?></p>
 
                 <div class="hero-actions-inline">
-                    <a href="research.php" class="btn btn-primary">Research &amp; Papers</a>
-                    <a href="projects.php" class="btn btn-glass">Selected Work</a>
-                    <a href="about.php" class="btn btn-ghost">Experience</a>
+                    <a href="research" class="btn btn-primary">Research &amp; Papers</a>
+                    <a href="projects" class="btn btn-glass">Selected Work</a>
+                    <a href="about" class="btn btn-ghost">Experience</a>
                 </div>
             </div>
 
@@ -123,14 +123,14 @@ require __DIR__ . '/includes/header.php';
                 <p class="section-subtitle">Scroll through selected brand websites, commercial packaging, and video work.</p>
             </div>
             <div class="section-header-actions">
-                <a href="projects.php" class="btn btn-glass btn-sm">All <?= count($projects) ?> projects &rarr;</a>
+                <a href="projects" class="btn btn-glass btn-sm">All <?= count($projects) ?> projects &rarr;</a>
             </div>
         </div>
     </div>
 
     <?php
         $deckProjects = $featuredDeckProjects;
-        $deckFallbackHref = 'projects.php#projectsGrid';
+        $deckFallbackHref = 'projects#projectsGrid';
         require __DIR__ . '/includes/project-deck.php';
     ?>
 
@@ -141,7 +141,7 @@ require __DIR__ . '/includes/header.php';
                     <span class="section-eyebrow">Product Packaging</span>
                     <h3 class="packaging-home-title">Packaging &amp; Label Showcase</h3>
                 </div>
-                <a href="projects.php" class="btn btn-glass btn-sm">All packaging &rarr;</a>
+                <a href="projects" class="btn btn-glass btn-sm">All packaging &rarr;</a>
             </div>
             <div class="projects-grid">
                 <?php foreach ($featuredPackaging as $pi => $proj): ?>
@@ -168,7 +168,7 @@ require __DIR__ . '/includes/header.php';
                 <p class="section-subtitle">Conference proceedings and undergraduate research written at UHAMKA.</p>
             </div>
             <div class="section-header-actions">
-                <a href="research.php" class="btn btn-glass btn-sm">All publications &rarr;</a>
+                <a href="research" class="btn btn-glass btn-sm">All publications &rarr;</a>
             </div>
         </div>
 
@@ -254,7 +254,7 @@ require __DIR__ . '/includes/header.php';
             <span class="split-index">03 / Career</span>
             <h2>Recent Roles</h2>
             <p>Working across digital media, commercial design, and TV broadcasting since 2015.</p>
-            <a href="about.php" class="split-label-link">Full timeline &amp; education &rarr;</a>
+            <a href="about" class="split-label-link">Full timeline &amp; education &rarr;</a>
         </div>
 
         <div class="timeline-track" data-timeline>

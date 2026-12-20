@@ -9,12 +9,12 @@
             </div>
 
             <div class="footer-links">
-                <a href="about.php">Experience</a>
-                <a href="research.php">Research</a>
-                <a href="projects.php">Work</a>
-                <a href="mini-projects.php">Mini Projects</a>
-                <a href="blog.php">Blog</a>
-                <a href="contact.php">Contact</a>
+                <a href="about">Experience</a>
+                <a href="research">Research</a>
+                <a href="projects">Work</a>
+                <a href="mini-projects">Mini Projects</a>
+                <a href="blog">Blog</a>
+                <a href="contact">Contact</a>
                 <?php if (!empty($profile['orcid_url'])): ?>
                     <a href="<?= e($profile['orcid_url']) ?>" target="_blank" rel="noopener" class="footer-brand-link">
                         <?= brand_icon('orcid', 'brand-svg-icon is-xs') ?>

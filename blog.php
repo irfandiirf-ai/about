@@ -65,7 +65,7 @@ require __DIR__ . '/includes/header.php';
     <article class="blog-article">
         <header class="page-intro blog-article-head">
             <div class="container blog-narrow" data-scroll="up">
-                <a href="blog.php" class="blog-back">&larr; All articles</a>
+                <a href="blog" class="blog-back">&larr; All articles</a>
                 <?php if ($post['status'] !== 'published'): ?>
                     <span class="blog-draft-flag">Draft preview, only visible to you</span>
                 <?php endif; ?>
@@ -98,7 +98,7 @@ require __DIR__ . '/includes/header.php';
                 <?php if ($tags): ?>
                     <ul class="blog-tags blog-tags-footer" aria-label="Tags">
                         <?php foreach ($tags as $t): ?>
-                            <li><a href="blog.php?tag=<?= e(rawurlencode($t)) ?>">#<?= e($t) ?></a></li>
+                            <li><a href="blog?tag=<?= e(rawurlencode($t)) ?>">#<?= e($t) ?></a></li>
                         <?php endforeach; ?>
                     </ul>
                 <?php endif; ?>
@@ -109,7 +109,7 @@ require __DIR__ . '/includes/header.php';
                         <ul>
                             <?php foreach ($otherPosts as $op): ?>
                                 <li>
-                                    <a href="blog.php?slug=<?= e(rawurlencode($op['slug'])) ?>">
+                                    <a href="blog?slug=<?= e(rawurlencode($op['slug'])) ?>">
                                         <span class="blog-more-title"><?= e($op['title']) ?></span>
                                         <?php if ($op['published_at'] !== ''): ?>
                                             <time datetime="<?= e($op['published_at']) ?>"><?= e(format_post_date($op['published_at'])) ?></time>
@@ -143,9 +143,9 @@ require __DIR__ . '/includes/header.php';
         <div class="container blog-list-wrap">
             <?php if (!empty($allTags)): ?>
                 <nav class="blog-tags blog-tag-filter" aria-label="Filter by tag" data-scroll="up">
-                    <a href="blog.php" class="<?= $activeTag === '' ? 'is-active' : '' ?>">All</a>
+                    <a href="blog" class="<?= $activeTag === '' ? 'is-active' : '' ?>">All</a>
                     <?php foreach ($allTags as $key => $t): ?>
-                        <a href="blog.php?tag=<?= e(rawurlencode($t)) ?>" class="<?= mb_strtolower($activeTag) === $key ? 'is-active' : '' ?>">#<?= e($t) ?></a>
+                        <a href="blog?tag=<?= e(rawurlencode($t)) ?>" class="<?= mb_strtolower($activeTag) === $key ? 'is-active' : '' ?>">#<?= e($t) ?></a>
                     <?php endforeach; ?>
                 </nav>
             <?php endif; ?>
@@ -159,7 +159,7 @@ require __DIR__ . '/includes/header.php';
                     <?php foreach ($posts as $p): ?>
                         <?php
                             $hasCover = !empty($p['cover_image']) && file_exists(__DIR__ . '/' . $p['cover_image']);
-                            $url = 'blog.php?slug=' . rawurlencode($p['slug']);
+                            $url = 'blog?slug=' . rawurlencode($p['slug']);
                             $ptags = $splitTags($p['tags']);
                         ?>
                         <li class="blog-item <?= $hasCover ? 'has-cover' : '' ?>" data-scroll="up">
@@ -177,7 +177,7 @@ require __DIR__ . '/includes/header.php';
                                 <?php if ($ptags): ?>
                                     <ul class="blog-tags" aria-label="Tags">
                                         <?php foreach ($ptags as $t): ?>
-                                            <li><a href="blog.php?tag=<?= e(rawurlencode($t)) ?>">#<?= e($t) ?></a></li>
+                                            <li><a href="blog?tag=<?= e(rawurlencode($t)) ?>">#<?= e($t) ?></a></li>
                                         <?php endforeach; ?>
                                     </ul>
                                 <?php endif; ?>

@@ -19,13 +19,13 @@ $initials = mb_strtoupper(mb_substr($nameParts[0] ?? 'I', 0, 1) . mb_substr($nam
 $shortBrandName = $nameParts[0] ?? 'Irfandi';
 
 $notchItems = [
-    ['id' => 'home', 'label' => 'Overview', 'href' => 'index.php', 'icon' => 'overview'],
-    ['id' => 'about', 'label' => 'Experience', 'href' => 'about.php', 'icon' => 'experience'],
-    ['id' => 'research', 'label' => 'Research', 'href' => 'research.php', 'icon' => 'research'],
-    ['id' => 'projects', 'label' => 'Work', 'href' => 'projects.php', 'icon' => 'projects'],
-    ['id' => 'mini-projects', 'label' => 'Mini Projects', 'href' => 'mini-projects.php', 'icon' => 'mini-projects'],
-    ['id' => 'blog', 'label' => 'Blog', 'href' => 'blog.php', 'icon' => 'blog'],
-    ['id' => 'contact', 'label' => 'Contact', 'href' => 'contact.php', 'icon' => 'contact'],
+    ['id' => 'home', 'label' => 'Overview', 'href' => './', 'icon' => 'overview'],
+    ['id' => 'about', 'label' => 'Experience', 'href' => 'about', 'icon' => 'experience'],
+    ['id' => 'research', 'label' => 'Research', 'href' => 'research', 'icon' => 'research'],
+    ['id' => 'projects', 'label' => 'Work', 'href' => 'projects', 'icon' => 'projects'],
+    ['id' => 'mini-projects', 'label' => 'Mini Projects', 'href' => 'mini-projects', 'icon' => 'mini-projects'],
+    ['id' => 'blog', 'label' => 'Blog', 'href' => 'blog', 'icon' => 'blog'],
+    ['id' => 'contact', 'label' => 'Contact', 'href' => 'contact', 'icon' => 'contact'],
 ];
 
 $activeItem = $notchItems[0];
@@ -157,7 +157,7 @@ if (!isset($fontPresets[$defaultFont])) {
 
     <!-- 1. Desktop Left Logo Notch (>= 1280px) -->
     <aside class="notch-surface notch-desktop-logo" aria-label="Brand logo notch">
-        <a href="index.php" class="notch-logo-slot">
+        <a href="./" class="notch-logo-slot">
             <span class="notch-logo-badge"><?= e($initials) ?></span>
             <span class="notch-logo-name"><?= e($profile['full_name']) ?></span>
         </a>
@@ -209,7 +209,7 @@ if (!isset($fontPresets[$defaultFont])) {
                 </svg>
             </button>
 
-            <a href="admin.php" class="notch-admin-link" title="Admin Dashboard">
+            <a href="admin" class="notch-admin-link" title="Admin Dashboard">
                 <span>Admin</span>
                 <?= notch_lucide_icon('user', 'notch-admin-icon') ?>
             </a>
@@ -222,7 +222,7 @@ if (!isset($fontPresets[$defaultFont])) {
         <?= notch_right_wing() ?>
 
         <div class="notch-compact-bar">
-            <a href="index.php" class="notch-logo-slot">
+            <a href="./" class="notch-logo-slot">
                 <span class="notch-logo-badge"><?= e($initials) ?></span>
                 <span class="notch-logo-name-sm"><?= e($shortBrandName) ?></span>
             </a>
@@ -253,7 +253,7 @@ if (!isset($fontPresets[$defaultFont])) {
                         <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
                     </svg>
                 </button>
-                <a href="admin.php" class="notch-admin-link" aria-label="Admin Dashboard" title="Admin">
+                <a href="admin" class="notch-admin-link" aria-label="Admin Dashboard" title="Admin">
                     <?= notch_lucide_icon('user', 'notch-admin-icon') ?>
                 </a>
             </div>
