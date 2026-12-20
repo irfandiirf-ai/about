@@ -1038,7 +1038,8 @@ function md_safe_url(string $url): ?string
 }
 
 /**
- * Inline Markdown on an already-escaped line: code, images, links, bold, italic.
+ * Inline Markdown on an already-escaped line: code, images, links, bold,
+ * italic, underline (++text++), strikethrough (~~text~~), highlight (==text==).
  */
 function md_inline(string $text): string
 {
@@ -1065,38 +1066,85 @@ function md_inline(string $text): string
         return '<a href="' . $url . '"' . ($external ? ' target="_blank" rel="noopener noreferrer"' : '') . '>' . $m[1] . '</a>';
     }, $text);
 
-    $text = (string) preg_replace('/\*\*(.+?)\*\*/s', '<strong>$1</strong>', $text);
+    $text = (string) preg_replace('/\*\*(?!\s)(.+?)(?<!\s)\*\*/s', '<strong>$1</strong>', $text);
     $text = (string) preg_replace('/(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])/s', '<em>$1</em>', $text);
     $text = (string) preg_replace('/(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])/s', '<em>$1</em>', $text);
+    $text = (string) preg_replace('/~~(?!\s)(.+?)(?<!\s)~~/s', '<del>$1</del>', $text);
+    $text = (string) preg_replace('/==(?!\s)(.+?)(?<!\s)==/s', '<mark>$1</mark>', $text);
+    $text = (string) preg_replace('/\+\+(?!\s)(.+?)(?<!\s)\+\+/s', '<u>$1</u>', $text);
 
     return (string) preg_replace_callback("/\x1A(\d+)\x1A/", static fn(array $m): string => $codes[(int) $m[1]] ?? '', $text);
 }
 
 /**
+ * Return a YouTube video id when the escaped line is only a YouTube link.
+ */
+function md_youtube_id(string $line): ?string
+{
+    $url = html_entity_decode(trim($line), ENT_QUOTES, 'UTF-8');
+    if (preg_match('#^https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})(?:[?&\#].*)?$#', $url, $m)) {
+        return $m[1];
+    }
+    return null;
+}
+
+/**
+ * Split a Markdown table row into escaped cell strings.
+ *
+ * @return string[]
+ */
+function md_table_cells(string $row): array
+{
+    $row = trim($row);
+    $row = (string) preg_replace('/^\||\|$/', '', $row);
+    return array_map('trim', explode('|', $row));
+}
+
+/**
  * Small, safe Markdown renderer for blog articles. All raw HTML is escaped.
- * Supports headings, paragraphs, lists, blockquotes, fenced code, rules,
- * images, links, bold, italic and inline code.
+ *
+ * Blocks: headings (# and ## = section, ### and #### = smaller), paragraphs,
+ * bullet / numbered / check lists, blockquotes, fenced code, tables, rules,
+ * centred text (-> text <-), image with caption (an image alone on a line),
+ * and YouTube embeds (a YouTube link alone on a line).
  */
 function render_markdown(string $markdown): string
 {
     $lines = preg_split('/\r\n|\r|\n/', $markdown) ?: [];
     $html = [];
     $para = [];
-    $list = null; // ['type' => 'ul'|'ol', 'items' => []]
+    $list = null; // ['type' => 'ul'|'ol', 'items' => [], 'task' => bool]
     $quote = [];
 
     $flushPara = static function () use (&$para, &$html): void {
-        if ($para) {
-            $html[] = '<p>' . md_inline(implode("<br>\n", $para)) . '</p>';
-            $para = [];
+        if (!$para) {
+            return;
         }
+        if (count($para) === 1 && preg_match('/^!\[([^\]]*)\]\(([^)\s]+)\)$/', $para[0], $im) && md_safe_url($im[2]) !== null) {
+            $caption = $im[1] !== '' ? '<figcaption>' . md_inline($im[1]) . '</figcaption>' : '';
+            $html[] = '<figure>' . md_inline($para[0]) . $caption . '</figure>';
+        } elseif (count($para) === 1 && ($yt = md_youtube_id($para[0])) !== null) {
+            $html[] = '<div class="blog-embed"><iframe src="https://www.youtube-nocookie.com/embed/' . $yt . '" title="YouTube video" loading="lazy" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>';
+        } else {
+            $html[] = '<p>' . md_inline(implode("<br>\n", $para)) . '</p>';
+        }
+        $para = [];
     };
     $flushList = static function () use (&$list, &$html): void {
-        if ($list) {
-            $items = array_map(static fn(string $i): string => '<li>' . md_inline($i) . '</li>', $list['items']);
-            $html[] = '<' . $list['type'] . '>' . implode('', $items) . '</' . $list['type'] . '>';
-            $list = null;
+        if (!$list) {
+            return;
         }
+        $items = [];
+        foreach ($list['items'] as $item) {
+            if (preg_match('/^\[([ xX])\]\s+(.*)$/', $item, $tm)) {
+                $checked = strtolower($tm[1]) === 'x';
+                $items[] = '<li class="task-item' . ($checked ? ' is-done' : '') . '"><input type="checkbox" disabled' . ($checked ? ' checked' : '') . '> <span>' . md_inline($tm[2]) . '</span></li>';
+            } else {
+                $items[] = '<li>' . md_inline($item) . '</li>';
+            }
+        }
+        $html[] = '<' . $list['type'] . '>' . implode('', $items) . '</' . $list['type'] . '>';
+        $list = null;
     };
     $flushQuote = static function () use (&$quote, &$html): void {
         if ($quote) {
@@ -1109,6 +1157,7 @@ function render_markdown(string $markdown): string
     for ($i = 0; $i < $count; $i++) {
         $raw = $lines[$i];
 
+        // Fenced code block
         if (preg_match('/^\s*```\s*([\w+-]*)\s*$/', $raw, $fm)) {
             $flushPara(); $flushList(); $flushQuote();
             $code = [];
@@ -1135,10 +1184,44 @@ function render_markdown(string $markdown): string
             continue;
         }
 
+        // Table: a row starting with | followed by a |---| separator row
+        if (str_starts_with($trim, '|') && isset($lines[$i + 1])
+            && preg_match('/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/', $lines[$i + 1])) {
+            $flushPara(); $flushList();
+            $head = md_table_cells($trim);
+            $aligns = array_map(static function (string $c): string {
+                $c = trim($c);
+                $left = str_starts_with($c, ':');
+                $right = str_ends_with($c, ':');
+                return $left && $right ? 'center' : ($right ? 'right' : '');
+            }, md_table_cells($lines[$i + 1]));
+            $cell = static function (string $tag, string $content, int $idx) use ($aligns): string {
+                $align = $aligns[$idx] ?? '';
+                return '<' . $tag . ($align !== '' ? ' style="text-align:' . $align . '"' : '') . '>' . md_inline($content) . '</' . $tag . '>';
+            };
+            $out = '<div class="blog-table-wrap"><table><thead><tr>';
+            foreach ($head as $idx => $h) {
+                $out .= $cell('th', $h, $idx);
+            }
+            $out .= '</tr></thead><tbody>';
+            for ($i += 2; $i < $count && str_starts_with(trim($lines[$i]), '|'); $i++) {
+                $out .= '<tr>';
+                foreach (md_table_cells(e($lines[$i])) as $idx => $c) {
+                    if ($idx >= count($head)) {
+                        break;
+                    }
+                    $out .= $cell('td', $c, $idx);
+                }
+                $out .= '</tr>';
+            }
+            $i--;
+            $html[] = $out . '</tbody></table></div>';
+            continue;
+        }
+
         if (preg_match('/^(#{1,4})\s+(.+?)\s*#*$/', $trim, $hm)) {
             $flushPara(); $flushList();
-            $level = strlen($hm[1]) + 1; // "#" becomes h2; the page title is the h1
-            $level = min($level, 5);
+            $level = max(2, strlen($hm[1])); // # and ## are h2: the page title is the only h1
             $id = slugify(html_entity_decode(strip_tags($hm[2]), ENT_QUOTES, 'UTF-8'));
             $html[] = '<h' . $level . ' id="' . e($id) . '">' . md_inline($hm[2]) . '</h' . $level . '>';
             continue;
@@ -1150,19 +1233,28 @@ function render_markdown(string $markdown): string
             continue;
         }
 
-        if (preg_match('/^[-*+]\s+(.+)$/', $trim, $lm) || preg_match('/^\d+[.)]\s+(.+)$/', $trim, $om)) {
-            $type = isset($om) && $om ? 'ol' : 'ul';
-            $item = $type === 'ol' ? $om[1] : $lm[1];
-            unset($om);
-            $flushPara();
-            if ($list && $list['type'] !== $type) {
-                $flushList();
-            }
-            $list = $list ?? ['type' => $type, 'items' => []];
-            $list['items'][] = $item;
+        // Centred text: -> text <-
+        if (preg_match('/^-&gt;\s*(.+?)\s*&lt;-$/', $trim, $cm)) {
+            $flushPara(); $flushList();
+            $html[] = '<p class="text-center">' . md_inline($cm[1]) . '</p>';
             continue;
         }
-        unset($om);
+
+        $listType = null;
+        if (preg_match('/^[-*+]\s+(.+)$/', $trim, $lm)) {
+            $listType = 'ul';
+        } elseif (preg_match('/^\d+[.)]\s+(.+)$/', $trim, $lm)) {
+            $listType = 'ol';
+        }
+        if ($listType !== null) {
+            $flushPara();
+            if ($list && $list['type'] !== $listType) {
+                $flushList();
+            }
+            $list = $list ?? ['type' => $listType, 'items' => []];
+            $list['items'][] = $lm[1];
+            continue;
+        }
 
         if ($list && preg_match('/^\s{2,}\S/', $raw)) {
             $list['items'][count($list['items']) - 1] .= ' ' . $trim;
@@ -1176,4 +1268,3 @@ function render_markdown(string $markdown): string
     $flushPara(); $flushList(); $flushQuote();
     return implode("\n", $html);
 }
-
