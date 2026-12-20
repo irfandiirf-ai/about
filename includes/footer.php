@@ -13,6 +13,7 @@
                 <a href="research.php">Research</a>
                 <a href="projects.php">Work</a>
                 <a href="mini-projects.php">Mini Projects</a>
+                <a href="blog.php">Blog</a>
                 <a href="contact.php">Contact</a>
                 <?php if (!empty($profile['orcid_url'])): ?>
                     <a href="<?= e($profile['orcid_url']) ?>" target="_blank" rel="noopener" class="footer-brand-link">

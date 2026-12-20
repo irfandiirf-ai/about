@@ -24,6 +24,7 @@ $notchItems = [
     ['id' => 'research', 'label' => 'Research', 'href' => 'research.php', 'icon' => 'research'],
     ['id' => 'projects', 'label' => 'Work', 'href' => 'projects.php', 'icon' => 'projects'],
     ['id' => 'mini-projects', 'label' => 'Mini Projects', 'href' => 'mini-projects.php', 'icon' => 'mini-projects'],
+    ['id' => 'blog', 'label' => 'Blog', 'href' => 'blog.php', 'icon' => 'blog'],
     ['id' => 'contact', 'label' => 'Contact', 'href' => 'contact.php', 'icon' => 'contact'],
 ];
 
@@ -44,6 +45,7 @@ if (!function_exists('notch_lucide_icon')) {
             'research' => '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>',
             'projects' => '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"></path><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"></path><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"></path>',
             'mini-projects' => '<polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline>',
+            'blog' => '<path d="M12 20h9"></path><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"></path>',
             'contact' => '<rect width="20" height="16" x="2" y="4" rx="2"></rect><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>',
             'command' => '<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"></path>',
             'user' => '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>',

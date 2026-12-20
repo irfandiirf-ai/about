@@ -180,6 +180,20 @@ function init_schema(PDO $pdo): void
             created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
         );
 
+        CREATE TABLE IF NOT EXISTS posts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            slug TEXT NOT NULL UNIQUE,
+            excerpt TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL DEFAULT '',
+            cover_image TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'draft',
+            published_at TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+        );
+
         CREATE TABLE IF NOT EXISTS skills (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -951,3 +965,215 @@ function parse_gallery_images(?string $json): array
     }
     return array_values(array_filter(array_map('strval', $decoded), static fn(string $p): bool => $p !== ''));
 }
+
+/**
+ * Turn a title into a URL-safe slug (lowercase ASCII, hyphen separated).
+ */
+function slugify(string $text): string
+{
+    $text = trim($text);
+    if (function_exists('iconv')) {
+        $converted = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text);
+        if ($converted !== false) {
+            $text = $converted;
+        }
+    }
+    $text = strtolower($text);
+    $text = (string) preg_replace('/[^a-z0-9]+/', '-', $text);
+    $text = trim($text, '-');
+    return $text !== '' ? substr($text, 0, 80) : 'post';
+}
+
+/**
+ * Make a slug unique in the posts table, ignoring the row being edited.
+ */
+function unique_post_slug(PDO $pdo, string $slug, int $ignoreId = 0): string
+{
+    $base = rtrim(substr($slug, 0, 72), '-');
+    $candidate = $slug;
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM posts WHERE slug = :slug AND id != :id");
+    for ($n = 2; ; $n++) {
+        $stmt->execute([':slug' => $candidate, ':id' => $ignoreId]);
+        if ((int) $stmt->fetchColumn() === 0) {
+            return $candidate;
+        }
+        $candidate = $base . '-' . $n;
+    }
+}
+
+/**
+ * Estimated reading time in minutes (about 200 words per minute).
+ */
+function reading_minutes(string $text): int
+{
+    $words = str_word_count(strip_tags($text));
+    return max(1, (int) ceil($words / 200));
+}
+
+/**
+ * Format a stored Y-m-d date as e.g. "20 December 2026".
+ */
+function format_post_date(?string $date): string
+{
+    $date = trim((string) $date);
+    if ($date === '') {
+        return '';
+    }
+    $ts = strtotime($date);
+    return $ts ? date('j F Y', $ts) : $date;
+}
+
+/**
+ * Render a URL for Markdown links/images, refusing unsafe schemes.
+ * The input is already HTML-escaped.
+ */
+function md_safe_url(string $url): ?string
+{
+    $url = trim($url);
+    $decoded = html_entity_decode($url, ENT_QUOTES, 'UTF-8');
+    if (preg_match('#^(https?://|mailto:|/|\#|uploads/|[a-z0-9._-]+\.php)#i', $decoded)) {
+        return $url;
+    }
+    return null;
+}
+
+/**
+ * Inline Markdown on an already-escaped line: code, images, links, bold, italic.
+ */
+function md_inline(string $text): string
+{
+    $codes = [];
+    $text = (string) preg_replace_callback('/`([^`]+)`/', static function (array $m) use (&$codes): string {
+        $codes[] = '<code>' . $m[1] . '</code>';
+        return "\x1A" . (count($codes) - 1) . "\x1A";
+    }, $text);
+
+    $text = (string) preg_replace_callback('/!\[([^\]]*)\]\(([^)\s]+)\)/', static function (array $m): string {
+        $url = md_safe_url($m[2]);
+        if ($url === null) {
+            return $m[1];
+        }
+        return '<img src="' . $url . '" alt="' . $m[1] . '" loading="lazy">';
+    }, $text);
+
+    $text = (string) preg_replace_callback('/\[([^\]]+)\]\(([^)\s]+)\)/', static function (array $m): string {
+        $url = md_safe_url($m[2]);
+        if ($url === null) {
+            return $m[1];
+        }
+        $external = preg_match('#^https?://#i', html_entity_decode($url, ENT_QUOTES, 'UTF-8'));
+        return '<a href="' . $url . '"' . ($external ? ' target="_blank" rel="noopener noreferrer"' : '') . '>' . $m[1] . '</a>';
+    }, $text);
+
+    $text = (string) preg_replace('/\*\*(.+?)\*\*/s', '<strong>$1</strong>', $text);
+    $text = (string) preg_replace('/(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])/s', '<em>$1</em>', $text);
+    $text = (string) preg_replace('/(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])/s', '<em>$1</em>', $text);
+
+    return (string) preg_replace_callback("/\x1A(\d+)\x1A/", static fn(array $m): string => $codes[(int) $m[1]] ?? '', $text);
+}
+
+/**
+ * Small, safe Markdown renderer for blog articles. All raw HTML is escaped.
+ * Supports headings, paragraphs, lists, blockquotes, fenced code, rules,
+ * images, links, bold, italic and inline code.
+ */
+function render_markdown(string $markdown): string
+{
+    $lines = preg_split('/\r\n|\r|\n/', $markdown) ?: [];
+    $html = [];
+    $para = [];
+    $list = null; // ['type' => 'ul'|'ol', 'items' => []]
+    $quote = [];
+
+    $flushPara = static function () use (&$para, &$html): void {
+        if ($para) {
+            $html[] = '<p>' . md_inline(implode("<br>\n", $para)) . '</p>';
+            $para = [];
+        }
+    };
+    $flushList = static function () use (&$list, &$html): void {
+        if ($list) {
+            $items = array_map(static fn(string $i): string => '<li>' . md_inline($i) . '</li>', $list['items']);
+            $html[] = '<' . $list['type'] . '>' . implode('', $items) . '</' . $list['type'] . '>';
+            $list = null;
+        }
+    };
+    $flushQuote = static function () use (&$quote, &$html): void {
+        if ($quote) {
+            $html[] = '<blockquote>' . render_markdown(implode("\n", $quote)) . '</blockquote>';
+            $quote = [];
+        }
+    };
+
+    $count = count($lines);
+    for ($i = 0; $i < $count; $i++) {
+        $raw = $lines[$i];
+
+        if (preg_match('/^\s*```\s*([\w+-]*)\s*$/', $raw, $fm)) {
+            $flushPara(); $flushList(); $flushQuote();
+            $code = [];
+            for ($i++; $i < $count && !preg_match('/^\s*```\s*$/', $lines[$i]); $i++) {
+                $code[] = e($lines[$i]);
+            }
+            $lang = $fm[1] !== '' ? ' class="language-' . e($fm[1]) . '"' : '';
+            $html[] = '<pre><code' . $lang . '>' . implode("\n", $code) . '</code></pre>';
+            continue;
+        }
+
+        if (preg_match('/^\s*>\s?(.*)$/', $raw, $qm)) {
+            $flushPara(); $flushList();
+            $quote[] = $qm[1];
+            continue;
+        }
+        $flushQuote();
+
+        $line = e($raw);
+        $trim = trim($line);
+
+        if ($trim === '') {
+            $flushPara(); $flushList();
+            continue;
+        }
+
+        if (preg_match('/^(#{1,4})\s+(.+?)\s*#*$/', $trim, $hm)) {
+            $flushPara(); $flushList();
+            $level = strlen($hm[1]) + 1; // "#" becomes h2; the page title is the h1
+            $level = min($level, 5);
+            $id = slugify(html_entity_decode(strip_tags($hm[2]), ENT_QUOTES, 'UTF-8'));
+            $html[] = '<h' . $level . ' id="' . e($id) . '">' . md_inline($hm[2]) . '</h' . $level . '>';
+            continue;
+        }
+
+        if (preg_match('/^(-{3,}|\*{3,}|_{3,})$/', $trim)) {
+            $flushPara(); $flushList();
+            $html[] = '<hr>';
+            continue;
+        }
+
+        if (preg_match('/^[-*+]\s+(.+)$/', $trim, $lm) || preg_match('/^\d+[.)]\s+(.+)$/', $trim, $om)) {
+            $type = isset($om) && $om ? 'ol' : 'ul';
+            $item = $type === 'ol' ? $om[1] : $lm[1];
+            unset($om);
+            $flushPara();
+            if ($list && $list['type'] !== $type) {
+                $flushList();
+            }
+            $list = $list ?? ['type' => $type, 'items' => []];
+            $list['items'][] = $item;
+            continue;
+        }
+        unset($om);
+
+        if ($list && preg_match('/^\s{2,}\S/', $raw)) {
+            $list['items'][count($list['items']) - 1] .= ' ' . $trim;
+            continue;
+        }
+
+        $flushList();
+        $para[] = $trim;
+    }
+
+    $flushPara(); $flushList(); $flushQuote();
+    return implode("\n", $html);
+}
+

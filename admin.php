@@ -49,7 +49,7 @@ if (!is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['f
 }
 
 $activeTab = $_GET['tab'] ?? 'overview';
-$validTabs = ['overview', 'profile', 'publications', 'experiences', 'educations', 'certificates', 'skills', 'projects', 'mini_projects', 'messages', 'security'];
+$validTabs = ['overview', 'profile', 'publications', 'experiences', 'educations', 'certificates', 'skills', 'projects', 'mini_projects', 'blog', 'messages', 'security'];
 if (!in_array($activeTab, $validTabs, true)) {
     $activeTab = 'overview';
 }
@@ -61,6 +61,8 @@ if (is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!in_array($returnTab, $validTabs, true)) {
         $returnTab = 'overview';
     }
+
+    $redirectExtra = '';
 
     try {
         if (!verify_csrf($_POST['csrf_token'] ?? '')) {
@@ -434,6 +436,69 @@ if (is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['flash_success'] = 'Mini project removed.';
                 break;
 
+            case 'save_post':
+                $id = (int) ($_POST['id'] ?? 0);
+                $title = trim((string) ($_POST['title'] ?? ''));
+                if ($title === '') {
+                    throw new RuntimeException('Article title is required.');
+                }
+                $status = ($_POST['status'] ?? 'draft') === 'published' ? 'published' : 'draft';
+                $publishedAt = trim((string) ($_POST['published_at'] ?? ''));
+                if ($publishedAt !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $publishedAt)) {
+                    throw new RuntimeException('Publish date must be a valid date.');
+                }
+                if ($status === 'published' && $publishedAt === '') {
+                    $publishedAt = date('Y-m-d');
+                }
+                $slugInput = trim((string) ($_POST['slug'] ?? ''));
+                $slug = unique_post_slug($pdo, slugify($slugInput !== '' ? $slugInput : $title), $id);
+
+                $existingCover = '';
+                if ($id > 0) {
+                    $stmtOld = $pdo->prepare("SELECT cover_image FROM posts WHERE id = :id");
+                    $stmtOld->execute([':id' => $id]);
+                    $existingCover = (string) ($stmtOld->fetchColumn() ?: '');
+                }
+                $uploadedCover = handle_image_upload('cover_image', 'blog', false);
+                $cover = $uploadedCover ?? (!empty($_POST['remove_cover']) ? '' : $existingCover);
+
+                $params = [
+                    ':title' => $title,
+                    ':slug' => $slug,
+                    ':excerpt' => trim((string) ($_POST['excerpt'] ?? '')),
+                    ':content' => rtrim((string) ($_POST['content'] ?? '')),
+                    ':cover_image' => $cover,
+                    ':tags' => implode(', ', array_values(array_filter(array_map('trim', explode(',', (string) ($_POST['tags'] ?? '')))))),
+                    ':status' => $status,
+                    ':published_at' => $publishedAt,
+                ];
+
+                if ($id > 0) {
+                    $params[':id'] = $id;
+                    $pdo->prepare("
+                        UPDATE posts SET
+                            title = :title, slug = :slug, excerpt = :excerpt, content = :content,
+                            cover_image = :cover_image, tags = :tags, status = :status, published_at = :published_at,
+                            updated_at = datetime('now', 'localtime')
+                        WHERE id = :id
+                    ")->execute($params);
+                } else {
+                    $pdo->prepare("
+                        INSERT INTO posts (title, slug, excerpt, content, cover_image, tags, status, published_at)
+                        VALUES (:title, :slug, :excerpt, :content, :cover_image, :tags, :status, :published_at)
+                    ")->execute($params);
+                    $id = (int) $pdo->lastInsertId();
+                }
+                $_SESSION['flash_success'] = $status === 'published' ? 'Article saved and published.' : 'Draft saved.';
+                $redirectExtra = '&edit=' . $id;
+                break;
+
+            case 'delete_post':
+                $id = (int) ($_POST['id'] ?? 0);
+                $pdo->prepare("DELETE FROM posts WHERE id = :id")->execute([':id' => $id]);
+                $_SESSION['flash_success'] = 'Article deleted.';
+                break;
+
             case 'mark_message_read':
                 $id = (int) ($_POST['id'] ?? 0);
                 $pdo->prepare("UPDATE messages SET is_read = 1 WHERE id = :id")->execute([':id' => $id]);
@@ -507,7 +572,7 @@ if (is_admin_logged_in() && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $_SESSION['flash_error'] = $e->getMessage();
     }
 
-    header('Location: admin.php?tab=' . urlencode($returnTab));
+    header('Location: admin.php?tab=' . urlencode($returnTab) . $redirectExtra);
     exit;
 }
 
@@ -521,6 +586,13 @@ $certificates = is_admin_logged_in() ? $pdo->query("SELECT * FROM certificates O
 $skills = is_admin_logged_in() ? $pdo->query("SELECT * FROM skills ORDER BY sort_order ASC, id ASC")->fetchAll() : [];
 $projects = is_admin_logged_in() ? $pdo->query("SELECT * FROM projects ORDER BY sort_order ASC, year DESC, id DESC")->fetchAll() : [];
 $miniProjects = is_admin_logged_in() ? $pdo->query("SELECT * FROM mini_projects ORDER BY sort_order ASC, year DESC, id DESC")->fetchAll() : [];
+$posts = is_admin_logged_in() ? $pdo->query("SELECT * FROM posts ORDER BY CASE status WHEN 'draft' THEN 0 ELSE 1 END, published_at DESC, id DESC")->fetchAll() : [];
+$editPost = null;
+if (is_admin_logged_in() && $activeTab === 'blog' && isset($_GET['edit'])) {
+    $stmtEdit = $pdo->prepare("SELECT * FROM posts WHERE id = :id");
+    $stmtEdit->execute([':id' => (int) $_GET['edit']]);
+    $editPost = $stmtEdit->fetch() ?: null;
+}
 $messages = is_admin_logged_in() ? $pdo->query("SELECT * FROM messages ORDER BY is_read ASC, id DESC")->fetchAll() : [];
 $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) $m['is_read'] === 0));
 ?>
@@ -651,6 +723,10 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                         <span>Mini Projects</span>
                         <span class="nav-count"><?= count($miniProjects) ?></span>
                     </a>
+                    <a href="admin.php?tab=blog" class="sidebar-link <?= $activeTab === 'blog' ? 'active' : '' ?>">
+                        <span>Blog</span>
+                        <span class="nav-count"><?= count($posts) ?></span>
+                    </a>
                     <a href="admin.php?tab=messages" class="sidebar-link <?= $activeTab === 'messages' ? 'active' : '' ?>">
                         <span>Inbox</span>
                         <?php if ($unreadCount > 0): ?>
@@ -689,6 +765,7 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                         'skills' => 'Skills & Applications',
                                         'projects' => 'Projects',
                                         'mini_projects' => 'Mini Projects (College Apps)',
+                                        'blog' => 'Blog Articles',
                                         'messages' => 'Contact Inbox',
                                         'security' => 'Account Security',
                                     ];
@@ -1568,6 +1645,123 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
                                             <input type="hidden" name="form_type" value="delete_mini_project">
                                             <input type="hidden" name="return_tab" value="mini_projects">
                                             <input type="hidden" name="id" value="<?= (int) $mp['id'] ?>">
+                                            <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+
+                <?php elseif ($activeTab === 'blog'): ?>
+                    <?php $ep = $editPost ?? []; ?>
+                    <div class="admin-panel glass-card" id="formCard">
+                        <div class="panel-header-flex">
+                            <h3><?= $editPost ? 'Edit Article' : 'Write New Article' ?></h3>
+                            <div class="item-actions">
+                                <?php if ($editPost): ?>
+                                    <a href="blog.php?slug=<?= e(rawurlencode($ep['slug'])) ?>" target="_blank" class="btn btn-glass btn-sm"><?= $ep['status'] === 'published' ? 'View Live ↗' : 'Preview Draft ↗' ?></a>
+                                    <a href="admin.php?tab=blog" class="btn btn-ghost btn-sm">New Article</a>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+
+                        <form method="POST" action="admin.php?tab=blog" enctype="multipart/form-data" id="postForm">
+                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="form_type" value="save_post">
+                            <input type="hidden" name="return_tab" value="blog">
+                            <input type="hidden" name="id" value="<?= (int) ($ep['id'] ?? 0) ?>">
+
+                            <div class="form-group">
+                                <label>Title *</label>
+                                <input type="text" name="title" value="<?= e($ep['title'] ?? '') ?>" placeholder="e.g. Belajar K-Means dari Nol" required>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Short Summary (shown in the article list)</label>
+                                <textarea name="excerpt" rows="2" placeholder="One or two sentences about what the article covers..."><?= e($ep['excerpt'] ?? '') ?></textarea>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Article Content (Markdown)</label>
+                                <textarea name="content" rows="22" class="post-content-editor" placeholder="Write here. Leave a blank line between paragraphs.&#10;&#10;# Section heading&#10;**bold**, *italic*, [link](https://...), `code`&#10;- list item&#10;> quote"><?= e($ep['content'] ?? '') ?></textarea>
+                                <small class="form-hint">Formatting: <code># Heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>[text](https://url)</code>, <code>![alt](https://image-url)</code>, <code>- list</code>, <code>1. list</code>, <code>&gt; quote</code>, <code>`code`</code>, <code>```</code> for code blocks, <code>---</code> for a divider.</small>
+                            </div>
+
+                            <div class="form-row-3">
+                                <div class="form-group">
+                                    <label>Status</label>
+                                    <select name="status">
+                                        <option value="draft" <?= ($ep['status'] ?? 'draft') === 'draft' ? 'selected' : '' ?>>Draft (hidden)</option>
+                                        <option value="published" <?= ($ep['status'] ?? '') === 'published' ? 'selected' : '' ?>>Published</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label>Publish Date</label>
+                                    <input type="date" name="published_at" value="<?= e($ep['published_at'] ?? '') ?>">
+                                </div>
+                                <div class="form-group">
+                                    <label>Tags (comma separated)</label>
+                                    <input type="text" name="tags" value="<?= e($ep['tags'] ?? '') ?>" placeholder="Machine Learning, Kuliah">
+                                </div>
+                            </div>
+
+                            <div class="form-row-2">
+                                <div class="form-group">
+                                    <label>URL Slug (optional)</label>
+                                    <input type="text" name="slug" value="<?= e($ep['slug'] ?? '') ?>" placeholder="made from the title if left empty">
+                                </div>
+                                <div class="form-group">
+                                    <label>Cover Image (optional)</label>
+                                    <input type="file" name="cover_image" accept="image/*">
+                                    <?php if (!empty($ep['cover_image'])): ?>
+                                        <label class="checkbox-inline">
+                                            <input type="checkbox" name="remove_cover" value="1">
+                                            <span>Remove current cover (<?= e(basename($ep['cover_image'])) ?>)</span>
+                                        </label>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+
+                            <div>
+                                <button type="submit" class="btn btn-primary"><?= $editPost ? 'Save Changes' : 'Save Article' ?></button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="admin-panel glass-card">
+                        <h3>All Articles (<?= count($posts) ?>)</h3>
+                        <?php if (empty($posts)): ?>
+                            <p class="empty-state">No articles yet. Write your first one above and save it as a draft.</p>
+                        <?php endif; ?>
+                        <div class="admin-list">
+                            <?php foreach ($posts as $bp): ?>
+                                <div class="admin-list-item">
+                                    <div class="item-main">
+                                        <div class="item-badges">
+                                            <?php if ($bp['status'] === 'published'): ?>
+                                                <span class="active-pill">Published</span>
+                                            <?php else: ?>
+                                                <span class="item-pill">Draft</span>
+                                            <?php endif; ?>
+                                            <?php if ($bp['published_at'] !== ''): ?>
+                                                <span class="mono-inline"><?= e(format_post_date($bp['published_at'])) ?></span>
+                                            <?php endif; ?>
+                                            <span class="mono-inline"><?= reading_minutes($bp['content']) ?> min read</span>
+                                        </div>
+                                        <strong><?= e($bp['title']) ?></strong>
+                                        <?php if ($bp['excerpt'] !== ''): ?>
+                                            <p><?= e($bp['excerpt']) ?></p>
+                                        <?php endif; ?>
+                                    </div>
+                                    <div class="item-actions">
+                                        <a href="blog.php?slug=<?= e(rawurlencode($bp['slug'])) ?>" target="_blank" class="btn btn-ghost btn-sm">View</a>
+                                        <a href="admin.php?tab=blog&amp;edit=<?= (int) $bp['id'] ?>" class="btn btn-glass btn-sm">Edit</a>
+                                        <form method="POST" action="admin.php?tab=blog" onsubmit="return confirm('Delete this article? This cannot be undone.');">
+                                            <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                                            <input type="hidden" name="form_type" value="delete_post">
+                                            <input type="hidden" name="return_tab" value="blog">
+                                            <input type="hidden" name="id" value="<?= (int) $bp['id'] ?>">
                                             <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
                                         </form>
                                     </div>

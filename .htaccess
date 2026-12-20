@@ -10,6 +10,7 @@ Options -Indexes
     RewriteRule ^about/?$ about.php [L,QSA]
     RewriteRule ^research/?$ research.php [L,QSA]
     RewriteRule ^projects/?$ projects.php [L,QSA]
+    RewriteRule ^blog/?$ blog.php [L,QSA]
     RewriteRule ^contact/?$ contact.php [L,QSA]
     RewriteRule ^admin/?$ admin.php [L,QSA]
 </IfModule>
