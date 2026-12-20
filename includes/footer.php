@@ -79,6 +79,6 @@
 
     <div id="toastNotification" class="glass-toast" role="status" aria-live="polite" hidden></div>
 
-    <script src="assets/js/main.js"></script>
+    <script src="<?= e(asset_url('assets/js/main.js')) ?>"></script>
 </body>
 </html>

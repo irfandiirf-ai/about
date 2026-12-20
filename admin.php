@@ -643,8 +643,8 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="assets/css/style.css">
-    <link rel="stylesheet" href="assets/css/admin.css">
+    <link rel="stylesheet" href="<?= e(asset_url('assets/css/style.css')) ?>">
+    <link rel="stylesheet" href="<?= e(asset_url('assets/css/admin.css')) ?>">
 </head>
 <body class="admin-body">
     <div class="ambient-canvas" aria-hidden="true">
@@ -1956,9 +1956,9 @@ $unreadCount = count(array_filter($messages, static fn(array $m): bool => (int) 
         </div>
     <?php endif; ?>
 
-    <script src="assets/js/admin.js"></script>
+    <script src="<?= e(asset_url('assets/js/admin.js')) ?>"></script>
     <?php if ($activeTab === 'blog' && is_admin_logged_in()): ?>
-    <script src="assets/js/md-editor.js"></script>
+    <script src="<?= e(asset_url('assets/js/md-editor.js')) ?>"></script>
     <?php endif; ?>
 </body>
 </html>

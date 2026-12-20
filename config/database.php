@@ -1268,3 +1268,14 @@ function render_markdown(string $markdown): string
     $flushPara(); $flushList(); $flushQuote();
     return implode("\n", $html);
 }
+
+/**
+ * URL of a local asset with its modification time appended, so browsers
+ * fetch the new file after every upload instead of a cached old copy.
+ */
+function asset_url(string $path): string
+{
+    $file = BASE_PATH . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path);
+    $mtime = @filemtime($file);
+    return $path . ($mtime ? '?v=' . $mtime : '');
+}
